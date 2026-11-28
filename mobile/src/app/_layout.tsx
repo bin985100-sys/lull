@@ -42,7 +42,7 @@ function EdgeBack() {
 }
 
 export default function Root() {
-  const [starting,setStarting]=useState(true),finishStartup=useCallback(()=>setStarting(false),[]);
+  const [starting,setStarting]=useState(true),finishStartup=useCallback(()=>setStarting(false),[setStarting]);
   const palette=useTheme();
   const expanded=usePlayer(s=>s.expanded),reduced=useReducedMotion(),native=Platform.OS!=='web';
  const {colors:C}=palette;
