@@ -6,11 +6,15 @@ directories:
   buildResources: ../build
 files:
   - main.cjs
+  - navigation.cjs
   - offline.html
   - package.json
   - assets/**
 asar: true
 npmRebuild: false
+protocols:
+  - name: Lull
+    schemes: [lull]
 win:
   icon: ../build/icon.ico
   target: nsis

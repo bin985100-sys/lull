@@ -4,6 +4,8 @@ import { createAudioPlaylist, setAudioModeAsync, type AudioPlaylist } from 'expo
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { createStreamHealth } from './stream-health';
+import { createVolumeOutput, needsVolumeGraph, unlockVolume } from './volume-output';
+import { useVolume, volumeReady } from './volume';
 
 import { streamUrl, type Track } from '@/api/audius';
 import { streamUrlYt, warm } from '@/api/lull';
@@ -44,6 +46,10 @@ export const useProgress = create<Progress>(() => ({ time: 0, duration: 0 }));
 export const currentTrack = (s: PlayerState = usePlayer.getState()) => (s.index >= 0 ? s.queue[s.index] : undefined);
 
 let pl: AudioPlaylist | null = null;
+let volumeOutput:ReturnType<typeof createVolumeOutput>|undefined;
+let sleepGain=1;
+const applyVolume=()=>volumeOutput?.set(useVolume.getState().level*sleepGain);
+useVolume.subscribe(applyVolume);
 /** Output routing can inspect the live web host; playback and buffering remain owned here. */
 export const audioOutputHost=()=>pl;
 let ready: Promise<void> | null = null;
@@ -61,22 +67,20 @@ function stageNext(p: AudioPlaylist, track: Track) {
 let mountedAt = 0;
 export const useSleep = create<{ deadline: number; endTrack: boolean }>(() => ({ deadline: 0, endTrack: false }));
 let sleepTask: ReturnType<typeof setInterval> | undefined;
-let sleepVolume = 1;
 function finishSleep() {
   if (sleepTask) clearInterval(sleepTask);
   sleepTask = undefined;
   wantPlay = false;
   pl?.pause();
-  if (pl) pl.volume = sleepVolume;
+  sleepGain=1;applyVolume();
   useSleep.setState({ deadline: 0, endTrack: false });
   if (pl) pl.loop = usePlayer.getState().repeat === 'one' ? 'single' : 'none';
   usePlayer.setState({ playing: false, buffering: false });
 }
 export function setSleep(minutes: number | 'track' | null) {
   if (sleepTask) clearInterval(sleepTask);
-  if (useSleep.getState().deadline || useSleep.getState().endTrack) { if (pl) pl.volume = sleepVolume; }
+  sleepGain=1;applyVolume();
   sleepTask = undefined;
-  sleepVolume = pl?.volume ?? 1;
   const deadline = typeof minutes === 'number' ? Date.now() + minutes * 60000 : 0;
   useSleep.setState({ deadline, endTrack: minutes === 'track' });
   if (pl) pl.loop = minutes === 'track' ? 'none' : usePlayer.getState().repeat === 'one' ? 'single' : 'none';
@@ -86,7 +90,7 @@ export function setSleep(minutes: number | 'track' | null) {
     const {time,duration} = useProgress.getState();
     const remaining = deadline ? deadline - Date.now() : duration > 0 ? (duration-time)*1000 : Infinity;
     if (remaining <= 0) finishSleep();
-    else if (pl) pl.volume = sleepVolume * Math.min(1, remaining / 5000);
+    else {sleepGain=Math.min(1,remaining/5000);applyVolume();}
   };
   sleepTask = setInterval(tick, 250);
 }
@@ -95,7 +99,8 @@ let startup: { id: string; at: number } | null = null;
 function engine() {
   if (pl) return pl;
   log('engine: создаю плеер');
-  pl = createAudioPlaylist({ sources: [], updateInterval: 250, loop: 'none' });
+  pl = createAudioPlaylist({ sources: [], updateInterval: 250, loop: 'none', ...(needsVolumeGraph?{crossOrigin:'anonymous' as const}:{}) });
+  volumeOutput=createVolumeOutput(pl);applyVolume();
   log('engine: плеер создан');
   let said = false;
   pl.addListener('playlistStatusUpdate', (st) => {
@@ -162,11 +167,12 @@ const audioMode = () => ({
   interruptionMode: (useLibrary.getState().settings.mixAudio ? (Platform.OS === 'android' ? 'duckOthers' : 'mixWithOthers') : 'doNotMixPersistent') as Mode,
 });
 async function init() {
+  unlockVolume();
   if (!ready) {
     log(`init: режим звука ${audioMode().interruptionMode}`);
     ready = setAudioModeAsync(audioMode()).catch(() => {});
   }
-  await ready;
+  await Promise.all([ready,volumeReady]);
 }
 
 const source = (t: Track) => ({ uri: downloaded(t) || (t.source === 'yt' ? localAudio(t.id) || streamUrlYt(t.id) : streamUrl(t.id)), name: t.title, metadata:{title:t.title,artist:t.artist,artworkUrl:t.artwork||t.artworkLarge} });
@@ -515,6 +521,7 @@ export const player = {
     try { await load(q, start, opts.wave); } catch (e) { report(e, 'player.play'); usePlayer.setState({ playing: false, buffering: false }); }
   },
   toggle() {
+    unlockVolume();
     const p = engine();
     if (!currentTrack()) return;
     const state = usePlayer.getState();

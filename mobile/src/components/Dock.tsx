@@ -33,6 +33,7 @@ import { closeLyrics, openLyrics, LyricsCard, LyricsFull, useLyricsUi } from './
 import { likeWithUndo, openSelectPlaylist, openTrackActions } from './TrackRow';
 import { SleepButton } from './MusicActions';
 import { openWave } from './Wave';
+import { VolumeControl } from './VolumeControl';
 
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -195,7 +196,8 @@ function Full({ h, active }: { h: number; active: boolean }) {
           <Icon name={s.repeat === 'one' ? 'repeatOne' : 'repeat'} size={28} color={s.repeat === 'off' ? C.tx3 : C.sky} />
         </Pressable>
       </View>
-      <View style={{ flexDirection: 'row', gap:6, marginTop: 18 }}>
+      <VolumeControl onScrubChange={setScrubbing}/>
+      <View style={{ flexDirection: 'row', gap:6, marginTop: 12 }}>
 
         <SleepButton />
         <Press onPress={() => { close(); router.push('/queue'); }} accessibilityRole="button" style={st.extra}><Icon name="queue" size={24} /><T v="small" numberOfLines={1} style={{ fontSize: 11.5 }}>Очередь</T></Press>

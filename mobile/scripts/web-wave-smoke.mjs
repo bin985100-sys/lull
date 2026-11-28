@@ -17,8 +17,9 @@ const sections=[{title:'Песни',layout:'tracks',items:raw.map(track=>({kind:
 const browser=await (engineName==='Chromium'?chromium:webkit).launch({headless:true,...(process.env.LULL_BROWSER_EXECUTABLE?{executablePath:process.env.LULL_BROWSER_EXECUTABLE}:{})});fs.mkdirSync('web-smoke-artifacts',{recursive:true});
 const pwa=process.argv.includes('--pwa');
 try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_TEST_WIDTHS.split(',').map(Number):[412,840,1440])){
- const page=await browser.newPage({serviceWorkers:'block',viewport:{width,height:pwa?874:915},hasTouch:width<1000,...(pwa?{isMobile:true,deviceScaleFactor:3}:{})}),errors=[],seeds=[];
+ const page=await browser.newPage({serviceWorkers:'block',viewport:{width,height:pwa?874:915},hasTouch:width<1000,...(pwa?{isMobile:true,deviceScaleFactor:3,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1'}:{})}),errors=[],seeds=[];
  page.on('pageerror',e=>errors.push(e.message));
+ if(pwa)await page.addInitScript(()=>{const A=globalThis.AudioContext||globalThis.webkitAudioContext,original=A.prototype.createGain;A.prototype.createGain=function(){const gain=original.call(this),meter=this.createAnalyser();gain.connect(meter);window.__volumeMeter=meter;return gain;};});
  await page.addInitScript(()=>{window.__mediaActions={};const ms=navigator.mediaSession;if(ms){const proto=Object.getPrototypeOf(ms),original=proto.setActionHandler;Object.defineProperty(proto,'setActionHandler',{configurable:true,writable:true,value:function(action,handler){window.__mediaActions[action]=handler;return original.call(this,action,handler);}});}});
  if(pwa)await page.addInitScript(()=>{
   Object.defineProperty(navigator,'standalone',{configurable:true,get:()=>true});
@@ -53,6 +54,15 @@ try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_
    if(await mini.getAttribute('aria-label')!==initialAudio)throw Error('Tab navigation changed the sounding song: '+name);
   }
   console.log('ALL_TABS_PRESERVE_SOUNDING_TRACK_OK');
+  await mini.click();await page.getByTestId('full-player-surface').waitFor();const volume=page.getByTestId('volume-slider');await volume.scrollIntoViewIfNeeded();await volume.focus();await page.keyboard.press('End');await page.waitForTimeout(300);
+  const rms=()=>page.evaluate(()=>{const meter=window.__volumeMeter;if(!meter)return null;const samples=new Float32Array(meter.fftSize);meter.getFloatTimeDomainData(samples);return Math.sqrt(samples.reduce((sum,x)=>sum+x*x,0)/samples.length);});
+  const loud=await rms();for(let i=0;i<10;i++)await page.keyboard.press('ArrowLeft');await page.waitForTimeout(250);const quiet=await rms();
+  if(await volume.getAttribute('aria-valuenow')!=='50')throw Error('Volume keyboard adjustment failed');
+  if(pwa){if(!(loud>.001&&quiet/loud>.42&&quiet/loud<.58))throw Error('iPhone gain did not change real samples '+JSON.stringify({loud,quiet}));}
+  else if(!await page.evaluate(()=>window.__audios.some(a=>!a.paused&&Math.abs(a.volume-.5)<.01)))throw Error('Media volume did not change');
+  await page.getByRole('button',{name:'Выключить звук',exact:true}).click();await page.waitForTimeout(250);const silent=await rms();if(pwa&&silent>.0001)throw Error('Mute did not silence gain output');
+  await page.getByRole('button',{name:'Включить звук',exact:true}).click();if(await volume.getAttribute('aria-valuenow')!=='50')throw Error('Unmute lost the selected level');await volume.focus();await page.keyboard.press('End');
+  await page.screenshot({path:`web-smoke-artifacts/volume-${width}.png`});await page.getByRole('button',{name:'Свернуть плеер',exact:true}).click();await page.getByTestId('full-player-surface').waitFor({state:'hidden'});console.log('IN_APP_VOLUME_AND_MUTE_OK',JSON.stringify({pwa,loud,quiet,silent}));
   if(await page.getByTestId('startup-flight').count())throw Error('Startup flight replayed during tab navigation');
   const ambientCoverage=await page.evaluate(async()=>{
    const animations=document.getAnimations().filter(animation=>{const target=animation.effect?.target;return target instanceof HTMLElement&&target.querySelector('img')&&getComputedStyle(target).animationName!=='none';});

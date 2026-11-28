@@ -71,7 +71,7 @@ globalThis.fetch = async (url) => { const id = String(url).replace('yt:', ''); a
 
 async function freshApp() {
   const out = path.join(tmp, `p-${Math.random().toString(36).slice(2)}.mjs`);
-  await esbuild.build({ stdin: { contents: `export * from '@/player/player';`, resolveDir: mobile, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: out, plugins: [plugin], logLevel: 'silent' });
+  await esbuild.build({ stdin: { contents: `export * from '@/player/player';export * from '@/player/volume';`, resolveDir: mobile, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: out, plugins: [plugin], logLevel: 'silent' });
   return import(pathToFileURL(out).href);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -395,6 +395,14 @@ await test('Старый сигнал конца с тем же индексом
  const m=await freshApp();await m.player.play([LIST[0]],'s0');await settle(2700);const p=globalThis.__pl;p.time=12;
  p.deliverStatus({playing:true,isLoaded:true,isBuffering:false,currentTime:200,duration:200,currentIndex:0,trackCount:1,didJustFinish:true});await sleep(140);
  if(!m.usePlayer.getState().playing||m.currentTrack().id!=='s0')throw Error('Запоздалый конец принят за конец текущего источника');m.player.stop();
+});
+await test('громкость до запуска, отключение звука и переход трека сохраняют уровень',async()=>{
+ const m=await freshApp();m.setVolume(.37);await m.player.play(LIST,'s0');await settle(350);const p=globalThis.__pl;
+ if(p.volume!==.37)throw Error('Не применена громкость до создания плеера');m.toggleMute();if(p.volume!==0)throw Error('Не выключился звук');m.player.next();await settle(400);if(p.volume!==0)throw Error('Переход включил звук');m.toggleMute();if(p.volume!==.37)throw Error('Не восстановился выбранный уровень');m.setVolume(7);if(p.volume!==1)throw Error('Нет ограничения громкости');m.player.stop();
+});
+await test('таймер сна плавно снижает пользовательскую громкость и не перезаписывает её',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0');m.setVolume(.4);m.setSleep(.05);await sleep(320);const p=globalThis.__pl;
+ if(!(p.volume>0&&p.volume<.4))throw Error('Нет затухания');m.setVolume(.8);if(!(p.volume>0&&p.volume<.8))throw Error('Смена громкости обошла затухание');m.setSleep(null);if(p.volume!==.8)throw Error('Таймер вернул устаревшую громкость');m.player.stop();
 });
 console.log(`\n${pass} прошло, ${fail} упало`);
 process.exit(fail ? 1 : 0);

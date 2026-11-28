@@ -22,6 +22,7 @@ jobs:
         with: {node-version: 22, cache: npm}
       - run: npm ci --ignore-scripts
       - run: node --check desktop/main.cjs
+      - run: node desktop/navigation.test.cjs
       - run: node node_modules/electron-builder/out/cli/cli.js --projectDir desktop --config electron-builder.yml --${{ matrix.platform }} --x64 --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
