@@ -488,7 +488,9 @@ export const player = {
     if (request !== playRequest) return;
     const s = usePlayer.getState();
     const cur = currentTrack(s);
-    if (startId && cur?.id === startId && !s.error) return player.toggle();
+    const sameQueue = ok.length === s.queue.length && ok.every((t, i) => trackKey(t) === trackKey(s.queue[i]));
+    const sameOrigin = opts.wave ? s.wave?.kind === (opts.wave === 'personal' ? 'personal' : 'track') : !s.wave;
+    if (startId && cur?.id === startId && sameQueue && sameOrigin && !s.error) return player.toggle();
     let start = Math.max(0, ok.findIndex((t) => t.id === startId));
     let q = ok;
     const shuf = opts.shuffle ?? s.shuffle;
@@ -592,7 +594,7 @@ export const player = {
     ensureNext();
   },
   /* Волна: если исходный трек уже играет, не перезапускаем его, а меняем всё, что дальше */
-  startWave(list: Track[], opts: { newWave?: boolean; kind?: 'track' | 'personal'; expected?: { session: number; trackKey: string | null } } = {}) {
+  startWave(list: Track[], opts: { newWave?: boolean; keepContext?: boolean; kind?: 'track' | 'personal'; expected?: { session: number; trackKey: string | null } } = {}) {
     syncNativeTrack();
     const s = usePlayer.getState();
     const cur = currentTrack(s);
@@ -605,11 +607,11 @@ export const player = {
       const tail = list.slice(1).filter(t => (t as QueueTrack).queueEntryId || !missingKeys.has(trackKey(t)));
       // A merged wave may already contain the edited manual order. Preserve it;
       // prepend only entries absent from the newly generated recommendations.
-      const wave = s.wave && !opts.newWave ? s.wave : { seed: cur, startIndex: s.index, kind: opts.kind ?? 'track' };
+      const wave = opts.keepContext ? s.wave : s.wave && !opts.newWave ? s.wave : { seed: cur, startIndex: s.index, kind: opts.kind ?? 'track' };
       usePlayer.setState({ queue: [...s.queue.slice(0, s.index + 1), ...missing, ...tail], wave, continueQueue: true, shuffle: false });
       // Hardware previous/repeat must not reopen the album that preceded this
       // wave. Rebase only when native history actually crosses the new boundary.
-      if (base < wave.startIndex && s.index === wave.startIndex) mount(s.index, useProgress.getState().time);
+      if (wave && base < wave.startIndex && s.index === wave.startIndex) mount(s.index, useProgress.getState().time);
       ensureNext();
       if (!s.playing) player.toggle();
       return;

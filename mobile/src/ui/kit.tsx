@@ -4,8 +4,8 @@ import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useLayout } from './layout';
-import { type ReactNode, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, type FlatListProps, Platform, Pressable, type PressableProps, type ScrollViewProps, StyleSheet, Text, type TextProps, View, type ViewStyle } from 'react-native';
+import { type ComponentRef, type ReactNode, type Ref, useEffect, useState } from 'react';
+import { ActivityIndicator, FlatList, type FlatListProps, Platform, Pressable, type PressableProps, type ScrollView, type ScrollViewProps, StyleSheet, Text, type TextProps, View, type ViewStyle } from 'react-native';
 import Animated, { cancelAnimation, cubicBezier, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -120,7 +120,7 @@ export function Cover({ uri, size, radius = R.cover, style, source, label,fallba
 
 /* ---------- экран со скроллом: отступ под капсулу ---------- */
 /* В браузере стек экранов без анимации переходов — добавляем свою: экран мягко въезжает */
-export function Screen({ children, dock = true, scroll = true, style, ...p }: ScrollViewProps & { dock?: boolean; scroll?: boolean; children?: ReactNode }) {
+export function Screen({ children, dock = true, scroll = true, scrollRef, style, ...p }: ScrollViewProps & { dock?: boolean; scroll?: boolean; scrollRef?:Ref<ComponentRef<typeof ScrollView>>; children?: ReactNode }) {
   const {colors:C}=useTheme();
   const ins = useSafeAreaInsets();
   const layout=useLayout();
@@ -132,7 +132,7 @@ export function Screen({ children, dock = true, scroll = true, style, ...p }: Sc
   return (
     <Animated.View style={{ flex: 1, backgroundColor: C.bg }}>
 
-      <Animated.ScrollView {...p} style={{ flex: 1 }} contentContainerStyle={[pad, style as any]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <Animated.ScrollView {...p} ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={[pad, style as any]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {children}
       </Animated.ScrollView>
     </Animated.View>

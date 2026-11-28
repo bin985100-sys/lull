@@ -367,5 +367,18 @@ await test('Выбор дальней обложки сохраняет ручн
  await m.player.playWaveDeck([LIST[0],T('radio1'),T('radio2'),T('manual'),T('radio3')],T('radio2'),{kind:'track',expected:{session:m.usePlayer.getState().session,trackKey:'yt:s0'}});
  if(m.usePlayer.getState().queue.map(t=>t.id).join()!=='s0,radio1,radio2,manual,radio3')throw Error('Потерян ручной порядок или добавлен дубль');m.player.stop();
 });
+await test('Тот же трек из нового альбома заменяет прежнюю волну и её порядок, а не ставит паузу',async()=>{
+ const m=await freshApp();await m.player.play([T('old'),T('seed'),T('radio')],'seed',{wave:'track'});await settle(400);
+ await m.player.play([T('album-before'),T('seed'),T('album-next')],'seed',{shuffle:false});await settle(400);
+ const state=m.usePlayer.getState();if(!state.playing||state.wave||state.queue.map(t=>t.id).join()!=='album-before,seed,album-next')throw Error('Сохранена старая волна вместо альбома');
+ m.player.next();await settle(500);if(same(m,'Альбом после старой волны')!=='album-next')throw Error('Следующий не из нового альбома');m.player.stop();
+});
+await test('Рекомендации в конце альбома дополняют хвост без пересоздания звука и контекста',async()=>{
+ const m=await freshApp();await m.player.play(LIST.slice(0,3),'s2',{shuffle:false});await settle(400);m.player.seek(42);
+ const native=globalThis.__pl,current=native.sources[native.currentIndex],session=m.usePlayer.getState().session;
+ m.player.startWave([LIST[2],T('after-album')],{keepContext:true,expected:{session,trackKey:'yt:s2'}});
+ if(native.sources[native.currentIndex]!==current||native.time!==42||m.usePlayer.getState().wave)throw Error('Догрузка в конце альбома перезапустила песню или включила волну');
+ if(m.usePlayer.getState().queue.map(t=>t.id).join()!=='s0,s1,s2,after-album')throw Error('Потеряны треки альбома');m.player.stop();
+});
 console.log(`\n${pass} прошло, ${fail} упало`);
 process.exit(fail ? 1 : 0);

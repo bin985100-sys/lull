@@ -12,7 +12,7 @@ await new Promise(r=>server.listen(18884,'127.0.0.1',r));
 const raw=Array.from({length:10},(_,i)=>({id:'song'+i,title:'Песня '+i,artists:[{id:'artist'+i%3,name:'Артист '+i%3}],durationSec:60,thumb:base+'/icons/icon-192.png?album='+(i<5?'A':'B')}));
 const tracks=raw.map(t=>({id:t.id,title:t.title,artist:t.artists[0].name,artistId:t.artists[0].id,duration:60,source:'yt',streamable:true,artwork:t.thumb}));
 // Album and radio must be disjoint: reusing the album as radio hides ownership bugs.
-const radio=Array.from({length:15},(_,i)=>({...raw[0],id:'radio'+i,title:'Радио '+i,artists:[{id:'new'+i,name:'Новый артист '+i}]}));
+const radio=Array.from({length:40},(_,i)=>({...raw[0],id:'radio'+i,title:'Радио '+i,artists:[{id:'new'+i,name:'Новый артист '+i}]}));
 const sections=[{title:'Песни',layout:'tracks',items:raw.map(track=>({kind:'track',id:track.id,title:track.title,track}))}];
 const browser=await (engineName==='Chromium'?chromium:webkit).launch({headless:true,...(process.env.LULL_BROWSER_EXECUTABLE?{executablePath:process.env.LULL_BROWSER_EXECUTABLE}:{})});fs.mkdirSync('web-smoke-artifacts',{recursive:true});
 const pwa=process.argv.includes('--pwa');
@@ -35,16 +35,16 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
   await page.goto(base+'/my/qa');await page.getByRole('button',{name:'Песня 3, Артист 0',exact:true}).click();const mini=page.getByRole('button',{name:/Открыть плеер:/});await mini.waitFor();
   await page.waitForFunction(()=>window.__audios.some(a=>!a.paused&&a.currentTime>.2));
   await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="wave-cover-deck"]')?.getAttribute('aria-valuetext')?.startsWith('Песня 3,'));
-  // Selecting a prepared cover must promote the displayed deck, without asking
-  // recommendations for a new seed or re-ranking its already visible tail.
-  await page.waitForFunction(()=>document.querySelector('[data-testid="wave-cover-deck"]')?.getAttribute('aria-valuemax')!=='1');
+  // The album, including its existing next/previous order, is the only deck
+  // until the listener explicitly starts a different wave.
+  if(await page.getByTestId('wave-cover-deck').getAttribute('aria-valuemax')!=='10')throw Error('Album queue replaced with a recommendation preview');
   const previewDeck=page.getByTestId('wave-cover-deck');await previewDeck.focus();await page.keyboard.press('ArrowRight');
-  await page.waitForFunction(()=>document.querySelector('[aria-label^="Открыть плеер:"]')?.getAttribute('aria-label')?.startsWith('Открыть плеер: Радио '));
+  await page.waitForFunction(()=>document.querySelector('[aria-label^="Открыть плеер:"]')?.getAttribute('aria-label')?.startsWith('Открыть плеер: Песня 4.'));
   await page.waitForTimeout(1000);const promoted=await previewDeck.getAttribute('aria-valuetext');
-  if(!promoted.startsWith('Радио ')||seeds.some(seed=>seed.startsWith('radio')))throw Error('Prepared selection rebuilt the wave '+JSON.stringify({promoted,seeds}));
+  if(!promoted.startsWith('Песня 4,')||await previewDeck.getAttribute('aria-valuemax')!=='10')throw Error('Album selection rebuilt the queue '+JSON.stringify({promoted,seeds}));
   await page.getByRole('tab',{name:'Главная',exact:true}).click();await page.waitForTimeout(700);if(await page.getByTestId('wave-cover-deck').getAttribute('aria-valuetext')!==promoted)throw Error('Promoted preview lost its selected recording on Home');
   await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.getByTestId('wave-cover-deck').focus();await page.keyboard.press('ArrowLeft');await page.waitForFunction(()=>document.querySelector('[aria-label^="Открыть плеер:"]')?.getAttribute('aria-label')?.startsWith('Открыть плеер: Песня 3.'));
-  console.log('PREPARED_COVER_SELECTION_PRESERVES_DECK_WITHOUT_RERANKING_OK');
+  console.log('ALBUM_COVER_SELECTION_USES_REAL_ALBUM_QUEUE_OK');
   await page.getByRole('button',{name:'Приостановить волну',exact:true}).waitFor();
   if(!(await mini.getAttribute('aria-label')).includes('Песня 3'))throw Error('Wrong seed song');
   const initialAudio=await mini.getAttribute('aria-label');
@@ -96,7 +96,7 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
   console.log(hardware.supported?'SYSTEM_MEDIA_KEYS_SAME_ALBUM_SYNCHRONOUS_METADATA_OK':'SYSTEM_MEDIA_SESSION_UNAVAILABLE_IN_THIS_HEADLESS_ENGINE',JSON.stringify(hardware));
   const snapshot=()=>page.locator('[data-testid^="wave-cover-"]').evaluateAll(es=>es.filter(e=>/^wave-cover--?\d+$/.test(e.getAttribute('data-testid'))).map(e=>e.getAttribute('aria-label')));
   await page.getByRole('tab',{name:'Главная',exact:true}).click();await page.getByTestId('wave-cover-deck').waitFor();await page.waitForTimeout(750);const homeOrder=await snapshot();
-  if(homeOrder.some(label=>label.startsWith('Песня ')&&!label.startsWith('Песня 3,')))throw Error('Previous album history leaked into the track wave '+JSON.stringify(homeOrder));
+  if(homeOrder.some(label=>!label.startsWith('Песня ')))throw Error('Recommendations replaced album covers '+JSON.stringify(homeOrder));
   await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.getByTestId('wave-cover-deck').waitFor();await page.waitForTimeout(750);if(JSON.stringify(homeOrder)!==JSON.stringify(await snapshot()))throw Error('Home and Wave deck orders differ');
   await page.getByRole('tab',{name:'Главная',exact:true}).click();await page.getByTestId('wave-cover-deck').waitFor();await page.waitForTimeout(750);if(JSON.stringify(homeOrder)!==JSON.stringify(await snapshot()))throw Error('Returning home reshuffled the wave');
   console.log('HOME_WAVE_ROUND_TRIP_ORDER_OK',JSON.stringify(homeOrder));
@@ -109,12 +109,26 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
   await page.waitForFunction(label=>document.querySelector('[aria-label^="Открыть плеер:"]')?.getAttribute('aria-label')?.startsWith('Открыть плеер: '+label.split(',')[0]+'.'),picked,{timeout:15000});
   if(picked.startsWith('Песня 3,'))throw Error('Hold/drag did not advance its preview');
   console.log('HOLD_DRAG_RELEASE_PLAYS_PREVIEWED_RECORDING_OK',picked);
-  await page.getByRole('tab',{name:'Моё',exact:true}).click();await page.getByRole('button',{name:'Проверка волны',exact:true}).click();await page.getByRole('button',{name:'Песня 5, Артист 2',exact:true}).click();
-  await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="wave-cover-deck"]')?.getAttribute('aria-valuetext')?.startsWith('Песня 5,'));await page.getByRole('button',{name:'Включить мою волну',exact:true}).click();await page.getByRole('button',{name:'Приостановить волну',exact:true}).waitFor();
-  if((await snapshot()).some(label=>label.startsWith('Песня ')&&!label.startsWith('Песня 5,')))throw Error('Second album overwrote its track wave');
+  await page.getByRole('tab',{name:'Моё',exact:true}).click();await page.getByRole('button',{name:'Проверка волны',exact:true}).click();await page.getByRole('button',{name:'Песня 9, Артист 0',exact:true}).click();
+  await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForTimeout(2400);
+  if(!(await mini.getAttribute('aria-label')).includes('Песня 9')||!(await snapshot()).some(label=>label.startsWith('Песня 8,')))throw Error('Last album song lost its album context during automatic refill');
+  console.log('LAST_ALBUM_TRACK_REFILL_PRESERVES_SOUND_AND_ALBUM_HISTORY_OK');
+  await page.getByRole('tab',{name:'Моё',exact:true}).click();await page.getByRole('button',{name:'Проверка волны',exact:true}).click();await page.getByRole('button',{name:'Песня 6, Артист 0',exact:true}).click();
+  await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="wave-cover-deck"]')?.getAttribute('aria-valuetext')?.startsWith('Песня 6,'));await page.getByRole('button',{name:'Приостановить волну',exact:true}).waitFor();
+  if((await snapshot()).some(label=>!label.startsWith('Песня ')))throw Error('Another album selection lost its queue');
 
   if(!pwa){
-   await page.getByRole('button',{name:'Сбросить волну',exact:true}).click();await page.getByRole('button',{name:'Сбросить волну',exact:true}).waitFor({state:'hidden'});
+   await page.getByRole('button',{name:'Приостановить волну',exact:true}).click();
+   await page.evaluate(()=>{window.__resetFrames=[];const until=performance.now()+5000;const sample=()=>{const bg=document.querySelector('[data-testid="wave-backdrop"]'),cover=document.querySelector('[data-testid="wave-cover-deck"]');if(bg&&cover)window.__resetFrames.push({background:Number(getComputedStyle(bg).opacity),y:cover.getBoundingClientRect().y});if(performance.now()<until)requestAnimationFrame(sample);};requestAnimationFrame(sample);});
+   const oldSource=await page.evaluate(()=>window.__audios.find(a=>a.src)?.src),reset=page.getByRole('button',{name:'Сбросить волну',exact:true});
+   await reset.click();await page.getByTestId('wave-assembling').waitFor();await page.waitForTimeout(200);
+   if(await page.evaluate(source=>window.__audios.some(a=>a.src===source&&!a.paused),oldSource))throw Error('Reset resumed the old paused song');
+   await page.getByTestId('wave-assembling').waitFor({state:'hidden',timeout:25000});await page.waitForTimeout(1100);
+   if(await reset.isDisabled())throw Error('Reset stayed disabled after the first wave');
+   const firstReset=await mini.getAttribute('aria-label');await reset.click();await page.getByTestId('wave-assembling').waitFor();await page.getByTestId('wave-assembling').waitFor({state:'hidden',timeout:25000});await page.waitForTimeout(1100);
+   if(await reset.isDisabled()||await mini.getAttribute('aria-label')===firstReset)throw Error('Repeated reset did not start a different wave');
+   const resetFrames=await page.evaluate(()=>window.__resetFrames),viewportHeight=page.viewportSize().height;if(!resetFrames.some(f=>f.background>.02&&f.background<.98)||!resetFrames.some(f=>f.background<.05)||!resetFrames.some(f=>f.y>=0&&f.y<viewportHeight))throw Error('Missing dimming / scroll-to-top transition '+JSON.stringify(resetFrames));
+   console.log('REPEATED_RESET_PAUSES_OLD_AUDIO_DIMS_AND_SCROLLS_TO_TOP_OK');
    const beforeMood=await mini.getAttribute('aria-label');await page.getByRole('button',{name:'Спокойнее',exact:true}).click();await page.waitForTimeout(1800);
    if(await page.evaluate(()=>JSON.parse(localStorage.getItem('lull.taste.v1')).state.reco.waveMode)!=='calm')throw Error('Mood wheel did not commit');
    if(await mini.getAttribute('aria-label')!==beforeMood)throw Error('Mood change interrupted current audio');
@@ -135,7 +149,7 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
    await input.blur();await page.evaluate(()=>{delete window.__lullKeyboardHeight;visualViewport.dispatchEvent(new Event('resize'));});await page.waitForTimeout(400);const restored=await geometry();if(Math.abs(restored.rootHeight-874)>1||Math.abs(restored.gap-38)>3)throw Error('Keyboard left a bottom strip '+JSON.stringify(restored));
    await page.screenshot({path:'web-smoke-artifacts/pwa-after-keyboard.png'});await page.setViewportSize({width:874,height:402});await page.waitForTimeout(650);const landscape=await geometry();if(Math.abs(landscape.rootHeight-402)>1||Math.abs(landscape.gap-25)>3)throw Error('Landscape canvas/insets '+JSON.stringify(landscape));await page.screenshot({path:'web-smoke-artifacts/pwa-landscape.png'});console.log('PWA_FULL_CANVAS_SHORT_VISUAL_VIEWPORT_KEYBOARD_RESTORE_AND_ROTATION_OK',JSON.stringify({portrait,fullPlayer:bounds,keyboard,restored,landscape}));
   }
-  if(!seeds.includes('song3')||!seeds.includes('song5')||errors.length)throw Error(JSON.stringify({seeds,errors}));
+  if(errors.length)throw Error(JSON.stringify({seeds,errors}));
   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))throw Error('Horizontal overflow');
   await page.screenshot({path:`web-smoke-artifacts/wave-${width}.png`});console.log(JSON.stringify({ok:true,engine:engineName,platform:process.platform,width,audio:mime,seeds,errors}));
  }catch(e){console.log('DIAGNOSTIC',JSON.stringify({width,body:await page.locator('body').innerText(),audio:await page.evaluate(()=>window.__audios.map(a=>({src:a.src,error:a.error?.code,time:a.currentTime,paused:a.paused}))),seeds,errors}));await page.screenshot({path:`web-smoke-artifacts/failure-${width}.png`});throw e;}finally{await page.close();}

@@ -10,9 +10,10 @@ import { buildMyWave, buildWave, recommendationKey, seedNow } from './engine';
 type WaveSession = {
   autoContinue: boolean; active: boolean; busy: boolean;
   seed: Track | null; tracks: Track[]; error: string | null;
+  resetting: boolean; resetEpoch: number;
 };
 export const useWaveSession = create<WaveSession>()(persist((): WaveSession => ({
-  autoContinue: true, active: false, busy: false, seed: null, tracks: [], error: null,
+  autoContinue: true, active: false, busy: false, seed: null, tracks: [], error: null, resetting: false, resetEpoch: 0,
 }), { name: 'lull.wave.v1', storage: createJSONStorage(() => AsyncStorage), partialize: s => ({ autoContinue: s.autoContinue }) }));
 
 const key = (t: Track) => `${t.source || 'audius'}:${t.id}`;
@@ -43,21 +44,21 @@ function apply(seed: Track, tracks: Track[], intent: Intent, kind: Kind) {
   // Refill appends after the visible upcoming songs; it must never replace the
   // final two cards just because their queue was not edited during the request.
   if (intent === 'continue') tracks = preserveUpcoming(seed, tracks);
-  if (cur && !s.playing) { pending = { seed: key(seed), session: s.session, tracks, queue: s.queue, intent, kind }; return; }
+  if (cur && !s.playing && intent !== 'manual') { pending = { seed: key(seed), session: s.session, tracks, queue: s.queue, intent, kind }; return; }
   applying = true;
   try {
     continued = `${s.session}:${key(seed)}`;
-    const result = player.startWave(tracks, { newWave: intent === 'manual', kind, expected: { session: s.session, trackKey: cur ? key(cur) : null } });
+    const result = player.startWave(tracks, { newWave: intent === 'manual', keepContext: intent === 'continue' && !s.wave, kind, expected: { session: s.session, trackKey: cur ? key(cur) : null } });
     useWaveSession.setState({ active: !!usePlayer.getState().wave, error: null });
     return result;
   } finally { applying = false; }
 }
 
-function begin(seed: Track, mode: WaveMode, intent: Intent, kind: Kind = 'track'): Promise<boolean> {
+function begin(seed: Track, mode: WaveMode, intent: Intent, kind: Kind = 'track', revealAt = 0): Promise<boolean> {
   const state = usePlayer.getState(), length = useTaste.getState().reco.waveLength, taste = recommendationKey();
   if (request && key(request.seed) === key(seed) && request.mode === mode && request.kind === kind && request.taste === taste && request.session === state.session) {
     if (intent !== 'preview') request.intent = intent;
-    if (intent === 'manual' && !state.playing) player.toggle();
+    if (intent === 'manual' && kind === 'track' && !state.playing) player.toggle();
     return request.done;
   }
   cancel();
@@ -75,16 +76,17 @@ function begin(seed: Track, mode: WaveMode, intent: Intent, kind: Kind = 'track'
   // a manual launch while the audio subsystem is still initializing.
   const playback = intent === 'manual' ? (() => {
     if (r.starting) return Promise.resolve(player.play([seed], seed.id, { shuffle: false }));
-    if (!state.playing && currentTrack(state)) player.toggle();
+    if (kind === 'track' && !state.playing && currentTrack(state)) player.toggle();
     return Promise.resolve();
   })() : Promise.resolve();
   // The album is a listening context, not a source to silently recycle as radio.
   // Explicit manual queue entries are retained separately by the player.
-  const excluded = kind === 'track' || intent === 'continue' || intent === 'refresh' ? state.queue : [seed];
+  const excluded = state.queue.length ? state.queue : [seed];
   const result = cached ? Promise.resolve(cached) : kind === 'personal'
     ? buildMyWave(r.controller.signal, { mode, length, seed: seedNow(++personalGeneration), exclude: excluded }).then(list => intent !== 'manual' ? [seed, ...list] : list)
     : buildWave(seed, mode, length, r.controller.signal, excluded);
-  r.done = Promise.all([playback, result]).then(([, list]) => {
+  r.done = Promise.all([playback, result]).then(async ([, list]) => {
+    if (revealAt > Date.now()) await new Promise(resolve => setTimeout(resolve, revealAt - Date.now()));
     const now = usePlayer.getState(), cur = currentTrack(now);
     if (request !== r || r.controller.signal.aborted || (cur ? key(cur) !== key(seed) : kind !== 'personal' || intent !== 'manual') || now.session !== r.session) return false;
     if (list.length < 2) throw Error('Пока не нашли похожие треки. Попробуй другой характер волны.');
@@ -133,14 +135,22 @@ export function startPersonalWave(seed: Track, mode?: WaveMode) {
 /** Reset the track anchor and create a fresh wave from the whole listening profile. */
 export function startMyWave(fallback?: Track) {
   const seed = currentTrack() ?? fallback;
-  return seed ? begin(seed, useTaste.getState().reco.waveMode, 'manual', 'personal') : Promise.resolve(false);
+  if (!seed) return Promise.resolve(false);
+  if (useWaveSession.getState().resetting) return request?.done ?? Promise.resolve(false);
+  const epoch = useWaveSession.getState().resetEpoch + 1;
+  if (currentTrack() && usePlayer.getState().playing) player.toggle();
+  useWaveSession.setState({ resetting: true, resetEpoch: epoch });
+  return begin(seed, useTaste.getState().reco.waveMode, 'manual', 'personal', Date.now() + 720).finally(() => {
+    if (useWaveSession.getState().resetEpoch === epoch) useWaveSession.setState({ resetting: false, busy: !!request });
+  });
 }
 
 export function changeWaveMood(mode: WaveMode) {
   useTaste.getState().setReco('waveMode', mode);
   const state = usePlayer.getState(), seed = currentTrack(state);
   if (state.wave && seed) return begin(seed, mode, 'refresh', state.wave.kind);
-  if (seed) { prepared = null; prepareTrackWave(seed); }
+  // A mood preference does not turn an album into a wave. It applies when the
+  // listener explicitly starts or resets a wave.
 }
 
 /** One owner for recommendations; the audio player has no separate radio task. */

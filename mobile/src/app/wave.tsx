@@ -1,4 +1,6 @@
-import { View } from 'react-native';
+import { type ComponentRef, useRef } from 'react';
+import { type ScrollView, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { router, useIsFocused } from 'expo-router';
 import { WaveHero } from '@/components/WaveHero';
 import { WaveMoodWheel } from '@/components/WaveMoodWheel';
@@ -10,12 +12,13 @@ import { useTaste } from '@/store/taste';
 import { Btn, Screen, T, TopBar } from '@/ui/kit';
 
 export default function Wave(){
- const mode=useTaste(s=>s.reco.waveMode),wave=usePlayer(s=>s.wave),expanded=usePlayer(s=>s.expanded),busy=useWaveSession(s=>s.busy),focused=useIsFocused();
+ const mode=useTaste(s=>s.reco.waveMode),expanded=usePlayer(s=>s.expanded),resetting=useWaveSession(s=>s.resetting),focused=useIsFocused();
+ const scroll=useRef<ComponentRef<typeof ScrollView>>(null),reduced=useReducedMotion();
  const mix=getMix('foryou'),fallback=useData('mix:'+mix.id,mix.load);
- return <Screen><TopBar borderless title="Твоя волна"/><View style={{marginTop:12,gap:24,paddingBottom:24}}>
+ return <Screen scrollRef={scroll}><TopBar borderless title="Твоя волна"/><View style={{marginTop:12,gap:24,paddingBottom:24}}>
   <WaveHero large visible={focused&&!expanded} fallback={fallback.data?.[0]} candidates={fallback.data}/>
   <View><T v="h2" style={{textAlign:'center'}}>Настроение волны</T><WaveMoodWheel value={mode} onChange={changeWaveMood}/></View>
-  {wave?.kind==='track'?<Btn label="Сбросить волну" icon="refresh" kind="flat" borderless disabled={busy} onPress={()=>{void startMyWave(fallback.data?.[0]);}}/>:null}
+  <Btn label="Сбросить волну" icon="refresh" kind="flat" borderless disabled={resetting} onPress={()=>{scroll.current?.scrollTo({y:0,animated:!reduced});void startMyWave(fallback.data?.[0]);}}/>
   <Btn label="Все настройки рекомендаций" icon="sliders" kind="flat" borderless onPress={()=>router.push('/prefs')}/>
  </View></Screen>;
 }
