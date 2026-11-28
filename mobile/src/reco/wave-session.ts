@@ -137,6 +137,9 @@ export function startMyWave(fallback?: Track) {
   const seed = currentTrack() ?? fallback;
   if (!seed) return Promise.resolve(false);
   if (useWaveSession.getState().resetting) return request?.done ?? Promise.resolve(false);
+  // A refill contains the sounding seed. A reset must get a fresh request,
+  // otherwise upgrading that refill would resume the old paused recording.
+  cancel();
   const epoch = useWaveSession.getState().resetEpoch + 1;
   if (currentTrack() && usePlayer.getState().playing) player.toggle();
   useWaveSession.setState({ resetting: true, resetEpoch: epoch });
