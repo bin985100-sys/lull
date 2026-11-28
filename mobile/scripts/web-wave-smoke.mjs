@@ -43,6 +43,34 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
    if(await mini.getAttribute('aria-label')!==initialAudio)throw Error('Tab navigation changed the sounding song: '+name);
   }
   console.log('ALL_TABS_PRESERVE_SOUNDING_TRACK_OK');
+  const ambientCoverage=await page.evaluate(async()=>{
+   const animations=document.getAnimations().filter(animation=>{const target=animation.effect?.target;return target instanceof HTMLElement&&target.querySelector('img')&&getComputedStyle(target).animationName!=='none';});
+   let checked=0,mini=false;
+   for(const animation of animations){
+    const target=animation.effect.target;let clip=target.parentElement;
+    while(clip&&getComputedStyle(clip).overflowX!=='hidden')clip=clip.parentElement;
+    if(!clip||!clip.clientWidth||!clip.clientHeight)continue;
+    const w=clip.clientWidth,h=clip.clientHeight;if(h>=40&&h<=90)mini=true;
+    const oldTime=animation.currentTime,oldState=animation.playState,duration=Number(animation.effect.getTiming().duration);
+    animation.pause();
+    try{for(const phase of [0,.125,.25,.5,.75,.875,1,1.25,1.5,1.75,2]){
+     animation.currentTime=duration*phase;await new Promise(resolve=>requestAnimationFrame(resolve));
+     let matrix=new DOMMatrix(),node=target;
+     while(node!==clip){
+      const style=getComputedStyle(node),origin=style.transformOrigin.split(' ').map(parseFloat),transform=new DOMMatrix(style.transform==='none'?undefined:style.transform);
+      matrix=new DOMMatrix().translate(node.offsetLeft+origin[0],node.offsetTop+origin[1]).multiply(transform).translate(-origin[0],-origin[1]).multiply(matrix);node=node.parentElement;
+     }
+     const inverse=matrix.inverse();
+     for(const x of [0,w])for(const y of [0,h]){
+      const point=new DOMPoint(x,y).matrixTransform(inverse);
+      if(point.x<-.1||point.x>target.clientWidth+.1||point.y<-.1||point.y>target.clientHeight+.1)throw Error('Rendered ambient edge exposed '+JSON.stringify({w,h,phase,x,y,local:[point.x,point.y],size:[target.clientWidth,target.clientHeight]}));
+     }checked++;
+    }}finally{animation.currentTime=oldTime;if(oldState==='running')animation.play();}
+   }
+   if(!mini)throw Error('Mini-player ambient layer was not checked');
+   return {layers:animations.length,frames:checked,mini};
+  });
+  console.log('RENDERED_AMBIENT_COVERS_FULL_LOOP_OK',JSON.stringify(ambientCoverage));
   await page.evaluate(()=>{window.__sheetFrames=[];const until=performance.now()+2200;const sample=()=>{const panel=document.querySelector('[data-testid="sheet-panel"]');if(panel)window.__sheetFrames.push(Number(getComputedStyle(panel).opacity));if(performance.now()<until)requestAnimationFrame(sample);};requestAnimationFrame(sample);});
   const miniBounds=await mini.boundingBox();await page.mouse.move(miniBounds.x+Math.min(70,miniBounds.width/2),miniBounds.y+miniBounds.height/2);await page.mouse.down();
   const menu=page.getByTestId('sheet-panel');await menu.waitFor({state:'attached'});await page.mouse.up();await page.waitForTimeout(650);
