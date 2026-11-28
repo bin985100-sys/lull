@@ -45,7 +45,7 @@ export default function HomeFeed(){
  return <ScreenList testID="home-feed" data={blocks} keyExtractor={item=>item.key} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} updateCellsBatchingPeriod={32} removeClippedSubviews={false}
   viewabilityConfig={viewConfig} onViewableItemsChanged={onViewable} ItemSeparatorComponent={gap}
   onScrollBeginDrag={()=>setScrolling(true)} onScrollEndDrag={()=>setScrolling(false)} onMomentumScrollBegin={()=>setScrolling(true)} onMomentumScrollEnd={()=>setScrolling(false)}
-  renderItem={({item})=><MotionScope active={focused&&!expanded&&!scrolling&&visible.has(item.key)}><View testID={'home-block-'+item.key}>{item.node}</View></MotionScope>}/>;
+  renderItem={({item})=><MotionScope active={focused&&!expanded&&!scrolling&&visible.has(item.key)} visible={focused&&!expanded&&visible.has(item.key)}><View testID={'home-block-'+item.key}>{item.node}</View></MotionScope>}/>;
 }
 
 export function MoodTiles(){

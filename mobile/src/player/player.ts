@@ -455,6 +455,30 @@ async function load(queue: Track[], index: number, wave: boolean | 'track' | 'pe
 }
 
 export const player = {
+  /** Commit the deck the listener actually browsed, without re-ranking it around the selected card. */
+  async playWaveDeck(list: Track[], selected: Track, opts: { kind: 'track' | 'personal'; expected: { session: number; trackKey: string | null } }) {
+    const seen = new Set<string>();
+    const deck = list.filter(t => { const key = trackKey(t); if (!t.streamable || seen.has(key)) return false; seen.add(key); return true; });
+    const start = deck.findIndex(t => trackKey(t) === trackKey(selected));
+    if (start < 0) return false;
+    const request = ++playRequest;
+    await init();
+    if (request !== playRequest) return false;
+    syncNativeTrack();
+    const s = usePlayer.getState(), cur = currentTrack(s);
+    if (s.session !== opts.expected.session || (cur ? trackKey(cur) : null) !== opts.expected.trackKey) return false;
+    if (start === 0 && cur && trackKey(cur) === trackKey(selected)) {
+      player.startWave(deck, { newWave: true, kind: opts.kind, expected: opts.expected });
+      return true;
+    }
+    // Explicit queue entries retain their priority and identity after the chosen card.
+    const manual = s.queue.slice(s.index + 1).filter(t => t.queueEntryId);
+    const manualKeys = new Set(manual.map(trackKey));
+    const queue = [...deck.slice(0, start + 1), ...manual, ...deck.slice(start + 1).filter(t => !manualKeys.has(trackKey(t)))];
+    usePlayer.setState({ shuffle: false });
+    try { await load(queue, start, { seed: deck[0], startIndex: 0, kind: opts.kind }); return true; }
+    catch (e) { report(e, 'player.playWaveDeck'); usePlayer.setState({ playing: false, buffering: false }); return false; }
+  },
   /* Запуск трека из списка: остальное после него становится очередью */
   async play(list: Track[], startId?: string, opts: { shuffle?: boolean; wave?: boolean | 'track' | 'personal' } = {}) {
     const ok = list.filter((t) => t.streamable);

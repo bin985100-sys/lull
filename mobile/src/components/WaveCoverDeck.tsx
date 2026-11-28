@@ -10,7 +10,7 @@ import { Cover, haptic, T } from '@/ui/kit';
 import { deckPose, nearestSlot, visibleSlots, wrapIndex } from '@/ui/deck-math';
 
 type PickKind='pick'|'tap';
-type Props={tracks:Track[];activeIndex:number;compact?:boolean;enabled?:boolean;contextKey?:string;onSelect:(track:Track,kind:PickKind)=>boolean|void;onPreview:(track:Track)=>void;onCancel?:()=>void};
+type Props={tracks:Track[];activeIndex:number;compact?:boolean;enabled?:boolean;contextKey?:string;onSelect:(track:Track,kind:PickKind,deck:Track[])=>boolean|void;onPreview:(track:Track)=>void;onCancel?:()=>void};
 const spring={duration:520,dampingRatio:1.08,overshootClamping:true};
 const releaseDuration=860;
 const trackKey=(track?:Track)=>track?track.source+':'+track.id:'';
@@ -31,20 +31,20 @@ export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,con
   if(!changed&&!indexChanged)return;
   const first=!signature.current,replaced=changed&&!!syncedActive.current&&!tracks.some(t=>trackKey(t)===syncedActive.current);
   signature.current=key;syncedActive.current=activeKey;
-  const target=nearestSlot(activeIndex,position.get(),tracks.length);position.set(first||replaced||reduced?target:withSpring(target,spring));
- },[activeIndex,tracks,frozen,position,reduced,touching]);
+  const target=nearestSlot(activeIndex,position.get(),tracks.length);position.set(!enabled||first||replaced||reduced?target:withSpring(target,spring));
+ },[activeIndex,tracks,frozen,position,reduced,touching,enabled]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;held.current=null;if(release.current)clearTimeout(release.current);};},[]);
  const freeze=useCallback(()=>{if(!mounted.current||!input.current.enabled)return;setKeyboardFocus(false);if(release.current)clearTimeout(release.current);held.current={data:input.current.data,contextKey:input.current.contextKey};setFrozen(held.current.data);},[]);
  const reveal=useCallback(()=>{setExpanded(true);haptic();},[]);
  const finish=useCallback((value:number,choose:boolean,kind:PickKind='pick',gesture=true)=>{const state=input.current,snapshot=gesture?held.current:{data:state.data,contextKey:state.contextKey};
   if(!mounted.current||!state.enabled||!snapshot||snapshot.contextKey!==state.contextKey)return;
   const track=snapshot.data[wrapIndex(value,snapshot.data.length)];
-  if(choose&&track){haptic();if(state.onSelect(track,kind)!==false)state.onPreview(track);else state.onCancel?.();}else state.onCancel?.();
+  if(choose&&track){haptic();if(state.onSelect(track,kind,snapshot.data)!==false)state.onPreview(track);else state.onCancel?.();}else state.onCancel?.();
   if(release.current)clearTimeout(release.current);release.current=setTimeout(()=>{held.current=null;setExpanded(false);setFrozen(null);release.current=null;},reduced?0:releaseDuration);
  },[reduced]);
  const preview=useCallback((value:number,interacting:boolean)=>{if(!mounted.current||!input.current.enabled)return;const snapshot=held.current,rows=interacting&&snapshot?snapshot.data:input.current.data;setCursor({value,data:rows,active:input.current.activeKey});const track=rows[wrapIndex(value,rows.length)];if(interacting&&snapshot&&snapshot.contextKey===input.current.contextKey&&track)input.current.onPreview(track);},[]);
- useAnimatedReaction(()=>Math.round(position.get()),(next,previous)=>{if(next!==previous)scheduleOnRN(preview,next,touching.get()||overview.get());});
- const complete=(choose:boolean,kind:PickKind='pick',target=Math.round(position.get()))=>{'worklet';if(done.get())return;done.set(true);touching.set(false);position.set(reduced?target:withSpring(target,spring));overview.set(false);circle.set(reduced?0:withTiming(0,{duration:740,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(finish,target,choose,kind);};
+ useAnimatedReaction(()=>enabled?Math.round(position.get()):null,(next,previous)=>{if(next!==null&&next!==previous)scheduleOnRN(preview,next,touching.get()||overview.get());});
+ const complete=(choose:boolean,kind:PickKind='pick',target?:number)=>{'worklet';const destination=target??Math.round(position.get());if(done.get())return;done.set(true);touching.set(false);position.set(reduced?destination:withSpring(destination,spring));overview.set(false);circle.set(reduced?0:withTiming(0,{duration:740,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(finish,destination,choose,kind);};
  const pan=usePanGesture({enabled,activeOffsetX:[-8,8],failOffsetY:[-14,14],maxPointers:1,enableTrackpadTwoFingerGesture:Platform.OS!=='web',
   onBegin:e=>{'worklet';const inside=e.x>=0&&e.x<=width&&e.y>=0&&e.y<=height;beganInside.set(inside);if(!inside){done.set(true);return;}cancelAnimation(position);cancelAnimation(circle);origin.set(position.get());moving.set(false);done.set(false);touching.set(true);scheduleOnRN(freeze);},
   onActivate:()=>{'worklet';if(beganInside.get())moving.set(true);},
@@ -59,22 +59,24 @@ export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,con
  const tap=useTapGesture({enabled,maxDuration:300,maxDeltaX:8,maxDeltaY:8,onDeactivate:e=>{'worklet';if(!beganInside.get()||e.canceled||done.get()||e.x<0||e.x>width||e.y<0||e.y>height)return;const target=Math.round(position.get())+Math.round((e.x-width/2)/(size*.69));complete(true,'tap',target);}});
  const gesture=useSimultaneousGestures(pan,hold,tap),selected=data[wrapIndex(slot,data.length)];
  const choose=useCallback((delta:number)=>{const target=slot+delta;position.set(reduced?target:withSpring(target,spring));finish(target,true,'pick',false);},[slot,position,reduced,finish]);
- if(!selected)return null;
+ if(!enabled||!selected)return null;
  return <View style={{width:'100%',alignItems:'center'}}>
   <GestureDetector gesture={gesture} touchAction="pan-y" userSelect="none" enableContextMenu={false}>
    <View testID="wave-cover-deck" accessible accessibilityRole="adjustable" accessibilityLabel="Обложки волны" accessibilityHint="Свайп — следующий трек. Удерживайте для кругового обзора и отпустите для выбора." accessibilityValue={{min:1,max:data.length,now:wrapIndex(slot,data.length)+1,text:selected.title+', '+selected.artist}} aria-valuemin={1} aria-valuemax={data.length} aria-valuenow={wrapIndex(slot,data.length)+1} aria-valuetext={selected.title+', '+selected.artist}
     accessibilityActions={[{name:'increment'},{name:'decrement'},{name:'activate'}]} onAccessibilityAction={e=>choose(e.nativeEvent.actionName==='increment'?1:e.nativeEvent.actionName==='decrement'?-1:0)}
     {...(Platform.OS==='web'?{tabIndex:0,onFocus:(event:unknown)=>{const target=(event as {currentTarget?:{matches?:(selector:string)=>boolean}}).currentTarget;setKeyboardFocus(!!target?.matches?.(':focus-visible'));},onBlur:()=>setKeyboardFocus(false),onKeyDown:(event:unknown)=>{const e=event as {key?:string;nativeEvent?:{key?:string};preventDefault():void},key=e.key??e.nativeEvent?.key;if(['ArrowLeft','ArrowRight','Enter',' '].includes(key??'')){e.preventDefault();setKeyboardFocus(true);choose(key==='ArrowLeft'?-1:key==='ArrowRight'?1:0);}}}:{})}
     onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{width:'100%',height,overflow:'hidden',...(Platform.OS==='web'?{outlineWidth:0}:{})}}>
-    {visibleSlots(slot,data.length,expanded).map(virtual=>{const track=data[wrapIndex(virtual,data.length)];return <DeckCover key={data.length<=3?trackKey(track):virtual} track={track} slot={virtual} position={position} circle={circle} count={total} width={width} size={size} height={height} focused={keyboardFocus&&virtual===slot}/>;})}
+    {visibleSlots(slot,data.length,expanded).map(virtual=>{const track=data[wrapIndex(virtual,data.length)],order=deckPose(virtual-slot,expanded?1:0,data.length,width,size).z;return <DeckCover key={data.length<=3?trackKey(track):virtual} track={track} slot={virtual} order={order} position={position} circle={circle} count={total} width={width} size={size} height={height} focused={keyboardFocus&&virtual===slot}/>;})}
    </View>
   </GestureDetector>
   <View style={{height:52,justifyContent:'center',paddingHorizontal:30,width:'100%',alignItems:'center'}}><T numberOfLines={1} style={{fontFamily:F.bold,fontSize:compact?16:19,color:'#fff',letterSpacing:-.5}}>{selected.title}</T><T numberOfLines={1} style={{fontSize:12,color:'rgba(255,255,255,.7)',marginTop:4}}>{selected.artist}</T></View>
  </View>;
 }
-const DeckCover=memo(function DeckCover({track,slot,position,circle,count,width,size,height,focused}:{track:Track;slot:number;position:SharedValue<number>;circle:SharedValue<number>;count:SharedValue<number>;width:number;size:number;height:number;focused:boolean}){
- const style=useAnimatedStyle(()=>{const p=deckPose(slot-position.get(),circle.get(),count.get(),width,size);return {opacity:p.opacity,zIndex:p.z,transform:[{perspective:1000},{translateX:p.x},{translateY:p.y},{rotateY:`${p.angleY}deg`},{rotateZ:`${p.angleZ}deg`},{scale:p.scale}]};});
- const shade=useAnimatedStyle(()=>({opacity:deckPose(slot-position.get(),circle.get(),count.get(),width,size).shade}));
- return <Animated.View testID={'wave-cover-'+slot} accessibilityLabel={track.title+', '+track.artist} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{position:'absolute',left:(width-size)/2,top:(height-size)/2,width:size,height:size,borderRadius:28,overflow:'hidden',backgroundColor:'#000',borderWidth:focused?2:0,borderColor:'#fff'},style]}><Cover uri={track.artworkLarge||track.artwork} fallbackUri={track.artwork} trackId={track.source==='yt'?track.id:undefined} label={track.title} size="100%" radius={28}/><Animated.View style={[StyleSheet.absoluteFill,{backgroundColor:'#000'},shade]}/><LinearGradient colors={['rgba(255,255,255,.09)','transparent','rgba(0,0,0,.06)']} style={StyleSheet.absoluteFill}/></Animated.View>;
+const DeckCover=memo(function DeckCover({track,slot,order,position,circle,count,width,size,height,focused}:{track:Track;slot:number;order:number;position:SharedValue<number>;circle:SharedValue<number>;count:SharedValue<number>;width:number;size:number;height:number;focused:boolean}){
+ // Drawing order changes once per selected card, never on every UI frame:
+ // animated zIndex forces a Fabric layout commit on Android.
+ const style=useAnimatedStyle(()=>{const p=deckPose(slot-position.get(),circle.get(),count.get(),width,size);return {opacity:p.opacity,transform:[{perspective:1000},{translateX:p.x},{translateY:p.y},{rotateY:`${p.angleY}deg`},{rotateZ:`${p.angleZ}deg`},{scale:p.scale}]};});
+ const shade=useAnimatedStyle(()=>({opacity:Math.min(.30,Math.abs(slot-position.get())*.11)}));
+ return <Animated.View testID={'wave-cover-'+slot} accessibilityLabel={track.title+', '+track.artist} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{position:'absolute',left:(width-size)/2,top:(height-size)/2,width:size,height:size,zIndex:order,borderRadius:28,overflow:'hidden',backgroundColor:'#000',borderWidth:focused?2:0,borderColor:'#fff'},style]}><Cover uri={track.artworkLarge||track.artwork} fallbackUri={track.artwork} trackId={track.source==='yt'?track.id:undefined} label={track.title} size="100%" radius={28}/><Animated.View style={[StyleSheet.absoluteFill,{backgroundColor:'#000'},shade]}/><LinearGradient colors={['rgba(255,255,255,.09)','transparent','rgba(0,0,0,.06)']} style={StyleSheet.absoluteFill}/></Animated.View>;
 });
 

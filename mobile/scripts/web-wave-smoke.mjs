@@ -35,7 +35,17 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
   await page.goto(base+'/my/qa');await page.getByRole('button',{name:'Песня 3, Артист 0',exact:true}).click();const mini=page.getByRole('button',{name:/Открыть плеер:/});await mini.waitFor();
   await page.waitForFunction(()=>window.__audios.some(a=>!a.paused&&a.currentTime>.2));
   await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="wave-cover-deck"]')?.getAttribute('aria-valuetext')?.startsWith('Песня 3,'));
-  await page.getByRole('button',{name:'Включить мою волну',exact:true}).click();await page.getByRole('button',{name:'Приостановить волну',exact:true}).waitFor();
+  // Selecting a prepared cover must promote the displayed deck, without asking
+  // recommendations for a new seed or re-ranking its already visible tail.
+  await page.waitForFunction(()=>document.querySelector('[data-testid="wave-cover-deck"]')?.getAttribute('aria-valuemax')!=='1');
+  const previewDeck=page.getByTestId('wave-cover-deck');await previewDeck.focus();await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(()=>document.querySelector('[aria-label^="Открыть плеер:"]')?.getAttribute('aria-label')?.startsWith('Открыть плеер: Радио '));
+  await page.waitForTimeout(1000);const promoted=await previewDeck.getAttribute('aria-valuetext');
+  if(!promoted.startsWith('Радио ')||seeds.some(seed=>seed.startsWith('radio')))throw Error('Prepared selection rebuilt the wave '+JSON.stringify({promoted,seeds}));
+  await page.getByRole('tab',{name:'Главная',exact:true}).click();await page.waitForTimeout(700);if(await page.getByTestId('wave-cover-deck').getAttribute('aria-valuetext')!==promoted)throw Error('Promoted preview lost its selected recording on Home');
+  await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.getByTestId('wave-cover-deck').focus();await page.keyboard.press('ArrowLeft');await page.waitForFunction(()=>document.querySelector('[aria-label^="Открыть плеер:"]')?.getAttribute('aria-label')?.startsWith('Открыть плеер: Песня 3.'));
+  console.log('PREPARED_COVER_SELECTION_PRESERVES_DECK_WITHOUT_RERANKING_OK');
+  await page.getByRole('button',{name:'Приостановить волну',exact:true}).waitFor();
   if(!(await mini.getAttribute('aria-label')).includes('Песня 3'))throw Error('Wrong seed song');
   const initialAudio=await mini.getAttribute('aria-label');
   for(const name of ['Поиск','Моё','Главная','Волна']){

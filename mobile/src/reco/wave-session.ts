@@ -119,6 +119,13 @@ export function prepareTrackWave(seed: Track) {
 }
 
 /** An explicit launch can always retry, including after an offline failure. */
+export function startPresentedWave(tracks: Track[], selected: Track) {
+  const s = usePlayer.getState(), cur = currentTrack(s);
+  cancel();
+  useWaveSession.setState({ busy: false, error: null });
+  return player.playWaveDeck(tracks, selected, { kind: cur ? 'track' : 'personal', expected: { session: s.session, trackKey: cur ? key(cur) : null } });
+}
+
 export function startPersonalWave(seed: Track, mode?: WaveMode) {
   return begin(seed, mode ?? useTaste.getState().reco.waveMode, 'manual');
 }

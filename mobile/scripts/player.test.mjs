@@ -339,5 +339,33 @@ await test('Поздняя волна не возвращает старую п�
  if(same(m,'Поздний ответ волны')!=='s1')throw Error('Поздний ответ сам переключил звучащую песню');
  m.player.stop();
 });
+await test('Выбранная обложка запускает показанную волну в том же порядке и с исходным якорем',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0');await settle(400);
+ const deck=[LIST[0],T('radio-1'),T('radio-2'),T('radio-3'),T('radio-4')];
+ const expected={session:m.usePlayer.getState().session,trackKey:'yt:s0'};
+ if(!await m.player.playWaveDeck(deck,deck[2],{kind:'track',expected}))throw Error('Выбор отклонён');
+ await settle(400);const state=m.usePlayer.getState();
+ if(state.queue.map(t=>t.id).join()!==deck.map(t=>t.id).join()||state.wave.seed.id!=='s0'||state.wave.startIndex!==0)throw Error('Пересобран порядок или якорь волны');
+ if(same(m,'Выбор из готовой колоды')!=='radio-2')throw Error('Не звучит выбранная запись');
+ m.player.next();await settle(500);if(same(m,'Следующая обложка')!=='radio-3')throw Error('Следующий не соответствует показанному');m.player.stop();
+});
+await test('Запуск показанной волны с текущей обложки сохраняет звук и ручную очередь',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0');await settle(400);m.player.seek(37);m.player.addToQueue(T('manual'));
+ const expected={session:m.usePlayer.getState().session,trackKey:'yt:s0'},native=globalThis.__pl;
+ await m.player.playWaveDeck([LIST[0],T('radio')],LIST[0],{kind:'track',expected});
+ if(globalThis.__pl!==native||native.time!==37)throw Error('Перезапущен текущий звук');
+ if(m.usePlayer.getState().queue.map(t=>t.id).join()!=='s0,manual,radio')throw Error('Потеряна ручная очередь');m.player.stop();
+});
+await test('Поздний выбор обложки не перезапускает новую сессию и не возвращает нативный трек назад',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0');await settle(400);
+ const expected={session:m.usePlayer.getState().session,trackKey:'yt:s0'};globalThis.__pl.next();
+ if(await m.player.playWaveDeck([LIST[0],T('old-preview')],T('old-preview'),{kind:'track',expected}))throw Error('Принят устаревший выбор');
+ await settle(300);if(same(m,'Нативный трек сменился раньше JS')!=='s1')throw Error('Звук возвращён назад');m.player.stop();
+});
+await test('Выбор дальней обложки сохраняет ручные записи после неё без дублей рекомендаций',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0');m.player.addToQueue(T('manual'));
+ await m.player.playWaveDeck([LIST[0],T('radio1'),T('radio2'),T('manual'),T('radio3')],T('radio2'),{kind:'track',expected:{session:m.usePlayer.getState().session,trackKey:'yt:s0'}});
+ if(m.usePlayer.getState().queue.map(t=>t.id).join()!=='s0,radio1,radio2,manual,radio3')throw Error('Потерян ручной порядок или добавлен дубль');m.player.stop();
+});
 console.log(`\n${pass} прошло, ${fail} упало`);
 process.exit(fail ? 1 : 0);

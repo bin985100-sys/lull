@@ -1,15 +1,25 @@
 import assert from 'node:assert/strict';import {build} from 'esbuild';
+import vm from 'node:vm';import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url),nativeWorklets=process.argv.includes('--native-worklets'),uiContext=vm.createContext({});
+const revived=new WeakMap();
+function onUI(value){
+ if(typeof value!=='function'||!value.__initData?.code)return value;
+ if(revived.has(value))return revived.get(value);
+ const run=vm.runInContext(value.__initData.code,uiContext),context={__closure:[]},call=(...args)=>run.apply(context,args);revived.set(value,call);
+ context.__closure=value.__closure.map(onUI);return call;
+}
+globalThis.__deckToUI=config=>nativeWorklets?Object.fromEntries(Object.entries(config).map(([key,value])=>[key,onUI(value)])):config;
 const stubs={
  react:`const r=()=>globalThis.__deckHooks;export const memo=x=>x;export const useState=(...a)=>r().state(...a);export const useRef=(...a)=>r().ref(...a);export const useMemo=(...a)=>r().memo(...a);export const useCallback=(fn,deps)=>r().memo(()=>fn,deps);export const useEffect=(...a)=>r().effect(...a);export const useLayoutEffect=useEffect;`,
  'react/jsx-runtime':`export const jsx=(type,props)=>({type,props});export const jsxs=jsx;export const Fragment='Fragment';`,
  'react-native':`export const Platform={OS:'android'};export const View='View';export const StyleSheet={absoluteFill:{}};`,
  'expo-linear-gradient':`export const LinearGradient='Gradient';`,
- 'react-native-gesture-handler':`export const GestureDetector='Detector';export const usePanGesture=c=>(globalThis.__deckHooks.pan=c);export const useLongPressGesture=c=>(globalThis.__deckHooks.hold=c);export const useTapGesture=c=>(globalThis.__deckHooks.tap=c);export const useSimultaneousGestures=(...a)=>a;`,
+ 'react-native-gesture-handler':`export const GestureDetector='Detector';export const usePanGesture=c=>(globalThis.__deckHooks.pan=globalThis.__deckToUI(c));export const useLongPressGesture=c=>(globalThis.__deckHooks.hold=globalThis.__deckToUI(c));export const useTapGesture=c=>(globalThis.__deckHooks.tap=globalThis.__deckToUI(c));export const useSimultaneousGestures=(...a)=>a;`,
  'react-native-reanimated':`import {useState} from 'react';export default {View:'AnimatedView'};export const useReducedMotion=()=>false;export const useSharedValue=v=>useState(()=>({value:v,get(){return this.value},set(x){if(typeof x!=='object')this.value=x}}))[0];export const useAnimatedStyle=f=>f();export const useAnimatedReaction=()=>{};export const cancelAnimation=()=>{};export const withSpring=v=>({animation:v});export const withTiming=withSpring;export const Easing={bezier:()=>0};`,
  'react-native-worklets':`export const scheduleOnRN=(f,...a)=>globalThis.__deckHooks.queue.push(()=>f(...a));`,
  '@/theme/tokens':`export const F={};`, '@/ui/kit':`export const Cover='Cover',T='T',haptic=()=>{};`,
 };
-const compiled=await build({entryPoints:['src/components/WaveCoverDeck.tsx'],bundle:true,platform:'node',format:'esm',write:false,logLevel:'silent',plugins:[{name:'native-events',setup(b){b.onResolve({filter:/.*/},a=>a.path in stubs?{path:a.path,namespace:'stub'}:undefined);b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stubs[a.path],loader:'js'}));}}]});
+const compiled=await build({entryPoints:['src/components/WaveCoverDeck.tsx'],bundle:true,platform:'node',format:'esm',write:false,logLevel:'silent',jsx:'automatic',plugins:[{name:'native-events',setup(b){b.onResolve({filter:/.*/},a=>a.path in stubs?{path:a.path,namespace:'stub'}:undefined);b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:stubs[a.path],loader:'js'}));if(nativeWorklets)b.onLoad({filter:/WaveCoverDeck\.tsx$/},a=>({contents:require('@babel/core').transformFileSync(a.path,{configFile:false,babelrc:false,presets:[[require.resolve('@babel/preset-typescript'),{isTSX:true,allExtensions:true}]],plugins:[require.resolve('react-native-worklets/plugin')]}).code,loader:'jsx'}));}}]});
 const {WaveCoverDeck}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 function fresh(){
  const slots=[],commits=[],previews=[],canceled=[];let cursor=0,effects=[];
@@ -31,4 +41,7 @@ await test('A callback from another wave/session cannot change the new queue',s=
 await test('Unmount cancels queued selections',s=>{s.begin();s.hooks.tap.onDeactivate({x:350,y:100,canceled:false});s.unmount();s.flush();assert.deepEqual(s.commits,[]);});
 await test('Canceled hold restores the sounding song rather than leaving a false preview',s=>{s.begin();s.hooks.hold.onActivate();s.hooks.pan.onActivate();s.hooks.pan.onUpdate({translationX:-146});s.hooks.hold.onDeactivate({canceled:true});s.flush();assert.deepEqual(s.commits,[]);assert.ok(s.canceled.length);});
 await test('A native pointer outside the covers cannot become a tab-triggered selection',s=>{s.hooks.pan.onBegin({x:350,y:800});s.flush();s.hooks.tap.onDeactivate({x:350,y:800,canceled:false});s.flush();assert.deepEqual(s.commits,[]);});
-console.log(`${cases} real deck callback sequences passed`);
+await test('Stationary long-press release resolves the captured UI position without a default-parameter closure',s=>{s.begin();s.hooks.hold.onActivate();s.hooks.hold.onDeactivate({canceled:false});s.flush();assert.deepEqual(s.commits,['t0']);});
+await test('Selection passes the exact frozen deck, including its order, to playback',s=>{const original=s.props.tracks;let received;s.render({onSelect:(track,kind,deck)=>{received=deck;return true;}});s.begin();s.hooks.hold.onActivate();s.hooks.pan.onUpdate({translationX:-146});s.render({tracks:original.slice().reverse()});s.hooks.hold.onDeactivate({canceled:false});s.flush();assert.equal(received,original);});
+await test('Offscreen decks release native cover views rather than animating hidden cards',s=>{assert.equal(s.render({enabled:false}),null);});
+console.log(`${cases} ${nativeWorklets?'serialized native worklet':'JavaScript'} deck callback sequences passed`);
