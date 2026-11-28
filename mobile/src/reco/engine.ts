@@ -43,7 +43,7 @@ const candidates = (tracks: Track[], source: Candidate['source']): Candidate[] =
 /** A stable cache identity changes on explicit taste edits, not each second of playback. */
 export function recommendationKey() {
   const taste = useTaste.getState(), lib = useLibrary.getState();
-  const text = JSON.stringify([taste.reco, Object.keys(taste.hiddenTracks), Object.keys(taste.hiddenArtists),
+  const text = JSON.stringify([taste.reco, Object.keys(taste.hiddenTracks), Object.keys(taste.hiddenArtists), [...tasteProfile().cooling].sort(),
     lib.liked.map(recordingKey), lib.favArtists.map(a => a.id), (lib.playlists||[]).map(p=>[p.id,p.tracks.map(recordingKey)]), tasteProfile().artists.slice(0,12).map(a=>[a.key,Math.floor(a.score)]), [...new Set(lib.history.slice(0, 30).map(h => artistKey(h.track)))].sort()]);
   let hash = 2166136261;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);

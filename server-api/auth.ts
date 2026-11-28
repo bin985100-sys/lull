@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { botMessage, returnPage } from './auth-presentation';
+import { syncTaste } from './taste-sync';
 
 const DATA = process.env.LULL_API_DATA || './data';
 const PUBLIC = process.env.LULL_PUBLIC_URL || 'https://api.lull.website';
@@ -119,6 +120,7 @@ export function deleteAccount(token: string) {
   for (const [t, x] of Object.entries(db.sessions)) if (x.userId === u.id) delete db.sessions[t];
   delete db.users[u.id];
   fs.rmSync(syncFile(u.id) + '.playback', { force: true });
+  fs.rmSync(syncFile(u.id) + '.taste', { force: true });
   try { fs.rmSync(syncFile(u.id), { force: true }); } catch { /* библиотеки могло не быть */ }
   save();
   return { ok: true };
@@ -343,12 +345,19 @@ export function syncGet(token: string) {
   const u = userOf(token);
   try { return JSON.parse(fs.readFileSync(syncFile(u.id), 'utf8')) as { at: number; data: unknown }; } catch { return { at: 0, data: null }; }
 }
+
+export function syncAccountTaste(token: string, request: Parameters<typeof syncTaste>[1]) {
+  const file = syncFile(userOf(token).id) + '.taste';
+  const legacy = fs.existsSync(file) ? undefined : (syncGet(token).data as { taste?: unknown } | null)?.taste;
+  return syncTaste(file, request, legacy);
+}
 /* сохраняем, только если снимок новее того, что уже лежит: так старое устройство не затрёт свежие данные */
 export function syncPut(token: string, at: number, data: unknown) {
   const u = userOf(token);
   const cur = syncGet(token);
   if (!at || at < cur.at) return { ok: false, at: cur.at };
-  const raw = JSON.stringify({ at, data });
+  const previousTaste = (cur.data as { taste?: unknown } | null)?.taste;
+  const raw = JSON.stringify({ at, data: previousTaste && data && typeof data === 'object' && !('taste' in data) ? { ...data, taste: previousTaste } : data });
   if (raw.length > 6 * 1024 * 1024) throw Object.assign(new Error('Библиотека слишком большая для синхронизации'), { status: 413 });
   fs.mkdirSync(SYNC_DIR, { recursive: true });
   fs.writeFileSync(syncFile(u.id) + '.tmp', raw);

@@ -681,6 +681,9 @@ export const player = {
   },
   expand(v: boolean) { usePlayer.setState({ expanded: v && !!currentTrack() }); },
   stop() {
+    flush();
+    bufTrack = undefined;
+    lastTs = 0;
     setSleep(null);
     playRequest++;
     loadSeq++; loading = false; wantPlay=false; if (dogTimer) clearTimeout(dogTimer); dogTimer=null;

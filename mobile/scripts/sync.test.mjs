@@ -42,8 +42,8 @@ const plugin = {
   },
 };
 const entry = `export * as sync from '@/api/sync'; export * as session from '@/api/session'; export { useLibrary } from '@/store/library'; export { useTaste } from '@/store/taste';`;
-async function freshPhone() {
-  globalThis.__store = new Map(); globalThis.__routes = []; globalThis.__api = API;
+async function freshPhone(storage = new Map()) {
+  globalThis.__store = storage; globalThis.__routes = []; globalThis.__api = API;
   const out = path.join(tmp, `app-${Math.random().toString(36).slice(2)}.mjs`);
   await esbuild.build({ stdin: { contents: entry, resolveDir: mobile, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: out, plugins: [plugin], logLevel: 'silent', nodePaths: [path.join(mobile, 'node_modules')] });
   const m = await import(pathToFileURL(out).href);
@@ -54,7 +54,16 @@ async function freshPhone() {
 /* сеть: можно выключить */
 const realFetch = globalThis.fetch;
 let offline = false;
-globalThis.fetch = (...a) => (offline ? Promise.reject(new TypeError('Network request failed')) : realFetch(...a));
+let loseTasteReply = false;
+globalThis.fetch = async (...a) => {
+  if (offline) throw new TypeError('Network request failed');
+  const res = await realFetch(...a);
+  if (loseTasteReply && JSON.parse(a[1]?.body || '{}').op === 'taste') {
+    loseTasteReply = false;
+    throw new TypeError('Connection lost after the server saved the batch');
+  }
+  return res;
+};
 
 const server = async (token) => (await realFetch(`${API}/api/auth/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, op: 'get' }) })).json();
 const serverPut = async (token, at, data) => (await realFetch(`${API}/api/auth/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, op: 'put', at, data }) })).json();
@@ -190,6 +199,79 @@ await test('Передача очереди доступна только вто
   eq((await (await send({token:'tA2'})).json()).position,42,'позиция');
   eq(await (await send({token:'tC'})).json(),null,'чужая очередь');
   ok((await send({token:'bad'})).status>=400,'нужна авторизация');
+});
+
+const track = { ...T('shared-song', 'Shared song'), artistId: 'shared-artist' };
+const stats = m => Object.values(m.useTaste.getState().months).find(month => month.tracks[track.id]);
+
+await test('Телефон и ПК складывают статистику одного трека, веб получает общий вкус', async () => {
+  const phone = await freshPhone(); signIn(phone, 'tA', 'uA'); await phone.sync.loadAccount();
+  const pc = await freshPhone(); signIn(pc, 'tA2', 'uA'); await pc.sync.loadAccount();
+  phone.useTaste.getState().addListen(track, 60);
+  phone.useTaste.getState().addPlay(track);
+  phone.useTaste.getState().hideTrack(track);
+  pc.useTaste.getState().addListen(track, 125);
+  pc.useTaste.getState().addPlay(track);
+  pc.useTaste.getState().addSkip(track);
+  pc.useTaste.getState().setReco('balance', 4);
+  await Promise.all([phone.sync.push(), pc.sync.push()]);
+  const web = await freshPhone(); signIn(web, 'tA', 'uA'); await web.sync.loadAccount();
+  for (const device of [phone, pc, web]) {
+    await device.sync.pull();
+    eq(stats(device).tracks[track.id].secs, 185, 'секунды');
+    eq(stats(device).artists[track.artistId].plays, 2, 'прослушивания');
+    eq(stats(device).tracks[track.id].skipTimes.length, 1, 'пропуски');
+    eq(Object.values(stats(device).days).reduce((a,b) => a+b, 0), 185, 'дни');
+    eq(device.useTaste.getState().hiddenTracks[track.id].title, track.title, 'скрытие');
+    eq(device.useTaste.getState().reco.balance, 4, 'настройка');
+  }
+  web.useTaste.getState().unhideTrack(track.id); await web.sync.push(); await pc.sync.pull();
+  eq(pc.useTaste.getState().hiddenTracks[track.id], undefined, 'отмена скрытия');
+});
+
+await test('Офлайн, потерянный ответ и перезапуск не теряют и не удваивают секунды', async () => {
+  const storage = new Map();
+  const phone = await freshPhone(storage); signIn(phone, 'tA', 'uA'); await phone.sync.loadAccount();
+  offline = true;
+  phone.useTaste.getState().addListen(track, 15);
+  await phone.sync.push();
+  eq(stats(phone).tracks[track.id].secs, 200, 'офлайн на телефоне');
+  offline = false;
+  loseTasteReply = true;
+  await phone.sync.push();
+  phone.useTaste.getState().addListen(track, 5);
+  const restarted = await freshPhone(storage); await restarted.sync.loadAccount();
+  await restarted.sync.push(); await restarted.sync.pull();
+  eq(stats(restarted).tracks[track.id].secs, 205, 'после восстановления');
+  const web = await freshPhone(); signIn(web, 'tA2', 'uA'); await web.sync.loadAccount();
+  eq(stats(web).tracks[track.id].secs, 205, 'итог на втором устройстве');
+});
+
+await test('Сброс в аккаунте не отменяется поздним устройством, новый аккаунт не видит чужую статистику', async () => {
+  const phone = await freshPhone(); signIn(phone, 'tA', 'uA'); await phone.sync.loadAccount();
+  const pc = await freshPhone(); signIn(pc, 'tA2', 'uA'); await pc.sync.loadAccount();
+  pc.useTaste.getState().addListen(track, 300);
+  phone.useTaste.getState().resetTaste(); await phone.sync.push();
+  await pc.sync.push(); await pc.sync.pull();
+  eq(stats(pc), undefined, 'сброс не отменён');
+  pc.useTaste.getState().addListen(track, 7); await pc.sync.push(); await phone.sync.pull();
+  eq(stats(phone).tracks[track.id].secs, 7, 'после сброса учитывается новое');
+  signIn(pc, 'tC', 'uC'); await pc.sync.loadAccount();
+  eq(stats(pc), undefined, 'чужие прослушивания не видны');
+  const denied = await realFetch(API+'/api/auth/sync', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:'bad',op:'taste'}) });
+  eq(denied.status, 401, 'профиль защищён входом');
+});
+
+await test('Старые снимки одного прослушивания не суммируются при обновлении', async () => {
+  const old = await freshPhone(); old.useTaste.getState().addListen(track, 40);
+  const { months, artistSkips, hiddenTracks, hiddenArtists, reco } = old.useTaste.getState();
+  await serverPut('tC', Date.now() + 100, { lib: { onboarded:true }, taste:{ months, artistSkips, hiddenTracks, hiddenArtists, reco } });
+  const first = await freshPhone(); signIn(first,'tC','uC'); await first.sync.loadAccount();
+  eq(stats(first).tracks[track.id].secs, 40, 'старый снимок с сервера');
+  const second = await freshPhone(); second.useTaste.getState().addListen(track, 40); signIn(second,'tC','uC'); await second.sync.loadAccount();
+  eq(stats(second).tracks[track.id].secs, 40, 'одна старая запись');
+  second.useTaste.getState().addListen(track, 12); await second.sync.push(); await first.sync.pull();
+  eq(stats(first).tracks[track.id].secs, 52, 'новые секунды добавлены');
 });
 srv.kill();
 console.log(`\n${pass} прошло, ${fail} упало`);

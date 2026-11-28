@@ -109,7 +109,7 @@ export default function Prefs() {
       </Group>
 
       <Btn borderless label="Сбросить вкус" icon="refresh" kind="flat" style={{ marginTop: 30 }} onPress={() => confirm({ borderless:true,
-        icon: 'refresh', title: 'Сбросить вкус?', text: 'Статистика прослушиваний, пропуски, скрытое и настройки рекомендаций обнулятся. Любимые треки и плейлисты останутся.',
+        icon: 'refresh', title: 'Сбросить вкус?', text: 'Статистика прослушиваний, пропуски, скрытое и настройки рекомендаций обнулятся на всех устройствах этого аккаунта. Любимые треки и плейлисты останутся.',
         safe: 'Отмена', danger: 'Сбросить', onDanger: () => { t.resetTaste(); invalidate('mix:'); toast('Вкус сброшен', 'check'); },
       })} />
     </Screen>

@@ -16,7 +16,7 @@ import { lyrics } from '../electron/lyrics';
 import type { Track } from '../shared/types';
 import { matchFile, importStatus, startImport } from './importer';
 import { diagClients, fastStream, markBad, warmStream, streamState } from './stream';
-import { playback, authEnabled, deleteAccount, googleCallback, googleGo, logout, me, page, poll, runBot, start, tgPhoto, ytLibrary, ytLinkStart, ytPlaylist, ytUnlink, syncGet, syncPut } from './auth';
+import { playback, authEnabled, deleteAccount, googleCallback, googleGo, logout, me, page, poll, runBot, start, tgPhoto, ytLibrary, ytLinkStart, ytPlaylist, ytUnlink, syncGet, syncPut, syncAccountTaste } from './auth';
 
 const PORT = Number(process.env.LULL_API_PORT || 8787);
 /* Ссылка на звук YouTube привязана к адресу, с которого её получили; звук сервер качает по IPv4 — значит и просим по IPv4 */
@@ -112,7 +112,9 @@ async function auth(rest: string[], q: URLSearchParams, body: string, res: http.
     case 'delete': return json(res, deleteAccount(b.token ?? ''));
     case 'back': return html(res, page('Готово', 'Ты вошёл в Lull. Возвращаемся в приложение…', q.get('nonce') ?? undefined));
     case 'playback': return json(res, playback(b.token || '', b.op === 'put' ? b.data : undefined));
-    case 'sync': return json(res, b.op === 'put' ? syncPut(b.token ?? '', Number(b.at) || 0, b.data) : syncGet(b.token ?? ''));
+    case 'sync':
+      if (b.op === 'taste') return json(res, syncAccountTaste(b.token ?? '', b));
+      return json(res, b.op === 'put' ? syncPut(b.token ?? '', Number(b.at) || 0, b.data) : syncGet(b.token ?? ''));
     case 'yt': {
       const tok = b.token ?? '';
       if (rest[1] === 'start') return json(res, ytLinkStart(tok));

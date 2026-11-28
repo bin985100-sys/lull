@@ -26,7 +26,7 @@ export default function HomeFeed(){
  const [visible,setVisible]=useState<Set<string>>(()=>new Set(['wave'])),[scrolling,setScrolling]=useState(false);
  const onViewable=useCallback(({viewableItems}:{viewableItems:{item:FeedBlock}[]})=>{const keys=new Set(viewableItems.map(v=>v.item.key));setVisible(old=>old.size===keys.size&&[...keys].every(k=>old.has(k))?old:keys);},[]);
  const history=useLibrary(s=>s.history),liked=useLibrary(s=>s.liked),artists=useLibrary(s=>s.favArtists);
- useMixSeed(s=>s.n);useTaste(s=>s.reco);useTaste(s=>s.hiddenTracks);useTaste(s=>s.hiddenArtists);const mix=getMix('foryou'),following=getMix('recommended');
+ useMixSeed(s=>s.n);useTaste(s=>s.reco);useTaste(s=>s.hiddenTracks);useTaste(s=>s.hiddenArtists);useTaste(s=>s.profileRevision);const mix=getMix('foryou'),following=getMix('recommended');
  const personal=useData('mix:'+mix.id,mix.load),next=useData('mix:'+following.id,following.load);
  const catalog=useData('personal-catalog:'+seedNow(11)+':'+recommendationKey(),personalCatalog);
  const charts=useData('charts',s=>lull.charts(s)),home=useData('home',s=>lull.home(undefined,s));
