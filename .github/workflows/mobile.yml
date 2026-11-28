@@ -35,7 +35,7 @@ jobs:
         working-directory: .
         run: node --test server-api/alternative.test.mjs server-api/search-prefix.test.mjs server-api/charts.test.mjs
       - name: Тесты плеера
-        run: node scripts/player.test.mjs
+        run: node scripts/player.test.mjs && node scripts/track-row-events.test.mjs
       - name: Тесты продолжения волны
         run: node scripts/wave-session.test.mjs && node scripts/wave-presentation.test.mjs && node scripts/mood-wheel-events.test.mjs
       - name: Тесты источников волны и ограничений ожидания

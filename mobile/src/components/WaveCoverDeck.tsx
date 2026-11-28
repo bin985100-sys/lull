@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { GestureDetector, useLongPressGesture, usePanGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
@@ -16,16 +16,19 @@ const releaseDuration=860;
 const trackKey=(track?:Track)=>track?track.source+':'+track.id:'';
 export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,resetting=false,contextKey='',onSelect,onPreview,onCancel,onActions}:Props){
  const interactive=enabled&&!resetting;
+ const epoch=useMemo(()=>({contextKey,interactive}),[contextKey,interactive]);
  const reduced=useReducedMotion(),[width,setWidth]=useState(400),[cursor,setCursor]=useState({value:activeIndex,data:tracks,active:trackKey(tracks[activeIndex])}),[expanded,setExpanded]=useState(false),[keyboardFocus,setKeyboardFocus]=useState(false),[frozen,setFrozen]=useState<Track[]|null>(null);
  const data=frozen??tracks,activeKey=trackKey(data[activeIndex]),slot=cursor.data===data&&(frozen||cursor.active===activeKey)?cursor.value:nearestSlot(activeIndex,cursor.value,data.length),size=Math.min(compact?230:320,Math.max(160,width*.73)),height=size+(compact?48:62);
  const position=useSharedValue(activeIndex),circle=useSharedValue(0),origin=useSharedValue(activeIndex),total=useSharedValue(data.length),moving=useSharedValue(false),overview=useSharedValue(false),done=useSharedValue(false),touching=useSharedValue(false),beganInside=useSharedValue(false);
+ const generation=useSharedValue(0),gestureGeneration=useSharedValue(-1),lastEpoch=useRef(epoch);
  const reset=useSharedValue(resetting?1:0),lastContext=useRef(contextKey);
  const caption=useAnimatedStyle(()=>({opacity:1-reset.get()}));
  useEffect(()=>{reset.set(reduced?(resetting?1:0):withTiming(resetting?1:0,{duration:resetting?640:860,easing:Easing.bezier(.22,.8,.2,1)}));},[resetting,reduced,reset]);
- const input=useRef({data,activeKey,onSelect,onPreview,onCancel,onActions,enabled:interactive,contextKey}),held=useRef<{data:Track[];contextKey:string}|null>(null),mounted=useRef(true),release=useRef<ReturnType<typeof setTimeout>|null>(null),signature=useRef(''),syncedActive=useRef('');
- useLayoutEffect(()=>{input.current={data,activeKey,onSelect,onPreview,onCancel,onActions,enabled:interactive,contextKey};total.set(data.length);
+ const input=useRef({data,activeKey,onSelect,onPreview,onCancel,onActions,enabled:interactive,contextKey,epoch}),held=useRef<{data:Track[];contextKey:string}|null>(null),mounted=useRef(true),release=useRef<ReturnType<typeof setTimeout>|null>(null),signature=useRef(''),syncedActive=useRef('');
+ useLayoutEffect(()=>{input.current={data,activeKey,onSelect,onPreview,onCancel,onActions,enabled:interactive,contextKey,epoch};total.set(data.length);
+  if(lastEpoch.current!==epoch){lastEpoch.current=epoch;generation.set(generation.get()+1);gestureGeneration.set(-1);if(release.current)clearTimeout(release.current);release.current=null;}
   if(!interactive||lastContext.current!==contextKey){lastContext.current=contextKey;held.current=null;done.set(true);touching.set(false);overview.set(false);circle.set(0);setFrozen(null);setExpanded(false);cancelAnimation(position);position.set(activeIndex);}
- },[data,activeKey,onSelect,onPreview,onCancel,onActions,interactive,contextKey,total,touching,overview,circle,done,position,activeIndex]);
+ },[data,activeKey,onSelect,onPreview,onCancel,onActions,interactive,contextKey,epoch,total,touching,overview,circle,done,position,activeIndex,generation,gestureGeneration]);
  useLayoutEffect(()=>{
   if(frozen||touching.get())return;
   const key=tracks.map(t=>t.source+':'+t.id).join('|'),active=tracks[activeIndex],activeKey=active?active.source+':'+active.id:'';
@@ -38,21 +41,24 @@ export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,res
   const target=nearestSlot(activeIndex,position.get(),tracks.length);position.set(!enabled||first||replaced||reduced?target:withSpring(target,spring));
  },[activeIndex,tracks,frozen,position,reduced,touching,enabled]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;held.current=null;if(release.current)clearTimeout(release.current);};},[]);
- const freeze=useCallback(()=>{if(!mounted.current||!input.current.enabled)return;setKeyboardFocus(false);if(release.current)clearTimeout(release.current);held.current={data:input.current.data,contextKey:input.current.contextKey};setFrozen(held.current.data);},[]);
- const reveal=useCallback(()=>{setExpanded(true);haptic();},[]);
+ // These JS functions deliberately belong to one focus/context lifetime.
+ // Reading only input.current here let an OLD queued begin/release adopt a NEW
+ // album after blur -> context change -> refocus, skipping several recordings.
+ const freeze=useCallback(()=>{if(!mounted.current||!input.current.enabled||input.current.epoch!==epoch)return;setKeyboardFocus(false);if(release.current)clearTimeout(release.current);held.current={data,contextKey};setFrozen(data);},[epoch,data,contextKey]);
+ const reveal=useCallback(()=>{if(!mounted.current||!input.current.enabled||input.current.epoch!==epoch)return;setExpanded(true);haptic();},[epoch]);
  const finish=useCallback((value:number,choose:boolean,kind:PickKind|'menu'='pick',gesture=true)=>{const state=input.current,snapshot=gesture?held.current:{data:state.data,contextKey:state.contextKey};
-  if(!mounted.current||!state.enabled||!snapshot||snapshot.contextKey!==state.contextKey)return;
+  if(!mounted.current||!state.enabled||state.epoch!==epoch||!snapshot||snapshot.contextKey!==state.contextKey)return;
   const track=snapshot.data[wrapIndex(value,snapshot.data.length)];
   if(kind==='menu'&&track&&state.onActions){state.onActions(track);}else if(choose&&track){haptic();if(state.onSelect(track,kind==='menu'?'pick':kind,snapshot.data)!==false)state.onPreview(track);else state.onCancel?.();}else state.onCancel?.();
   if(release.current)clearTimeout(release.current);release.current=setTimeout(()=>{held.current=null;setExpanded(false);setFrozen(null);release.current=null;},reduced?0:releaseDuration);
- },[reduced]);
- const preview=useCallback((value:number,interacting:boolean)=>{if(!mounted.current||!input.current.enabled)return;const snapshot=held.current,rows=interacting&&snapshot?snapshot.data:input.current.data;setCursor({value,data:rows,active:input.current.activeKey});const track=rows[wrapIndex(value,rows.length)];if(interacting&&snapshot&&snapshot.contextKey===input.current.contextKey&&track)input.current.onPreview(track);},[]);
+ },[reduced,epoch]);
+ const preview=useCallback((value:number,interacting:boolean)=>{if(!mounted.current||!input.current.enabled||input.current.epoch!==epoch)return;const snapshot=held.current,rows=interacting&&snapshot?snapshot.data:input.current.data;setCursor({value,data:rows,active:input.current.activeKey});const track=rows[wrapIndex(value,rows.length)];if(interacting&&snapshot&&snapshot.contextKey===input.current.contextKey&&track)input.current.onPreview(track);},[epoch]);
  useAnimatedReaction(()=>enabled?Math.round(position.get()):null,(next,previous)=>{if(next!==null&&next!==previous)scheduleOnRN(preview,next,touching.get()||overview.get());});
- const complete=(choose:boolean,kind:PickKind|'menu'='pick',target?:number)=>{'worklet';const destination=target??Math.round(position.get());if(done.get())return;done.set(true);touching.set(false);position.set(reduced?destination:withSpring(destination,spring));overview.set(false);circle.set(reduced?0:withTiming(0,{duration:740,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(finish,destination,choose,kind);};
+ const complete=(choose:boolean,kind:PickKind|'menu'='pick',target?:number)=>{'worklet';const destination=target??Math.round(position.get());if(done.get()||gestureGeneration.get()!==generation.get())return;done.set(true);touching.set(false);position.set(reduced?destination:withSpring(destination,spring));overview.set(false);circle.set(reduced?0:withTiming(0,{duration:740,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(finish,destination,choose,kind);};
  const pan=usePanGesture({enabled:interactive,activeOffsetX:[-8,8],failOffsetY:[-14,14],maxPointers:1,enableTrackpadTwoFingerGesture:Platform.OS!=='web',
-  onBegin:e=>{'worklet';const inside=e.x>=0&&e.x<=width&&e.y>=0&&e.y<=height;beganInside.set(inside);if(!inside){done.set(true);return;}cancelAnimation(position);cancelAnimation(circle);origin.set(position.get());moving.set(false);done.set(false);touching.set(true);scheduleOnRN(freeze);},
+  onBegin:e=>{'worklet';gestureGeneration.set(generation.get());const inside=e.x>=0&&e.x<=width&&e.y>=0&&e.y<=height;beganInside.set(inside);if(!inside){done.set(true);return;}cancelAnimation(position);cancelAnimation(circle);origin.set(position.get());moving.set(false);done.set(false);touching.set(true);scheduleOnRN(freeze);},
   onActivate:()=>{'worklet';if(beganInside.get())moving.set(true);},
-  onUpdate:e=>{'worklet';if(beganInside.get())position.set(origin.get()-e.translationX/(overview.get()?Math.max(42,size*.25):size*.90));},
+  onUpdate:e=>{'worklet';if(beganInside.get()&&gestureGeneration.get()===generation.get())position.set(origin.get()-e.translationX/(overview.get()?Math.max(42,size*.25):size*.90));},
   onDeactivate:e=>{'worklet';if(beganInside.get()&&!overview.get()){const velocity=e.velocityX??0,projection=Math.abs(velocity)>450?Math.max(-.35,Math.min(.35,-velocity/(size*.90)*.12)):0;complete(!e.canceled,'pick',Math.round(position.get()+projection));}},
   onFinalize:()=>{'worklet';if(!moving.get()&&!overview.get()&&!done.get()){touching.set(false);scheduleOnRN(finish,Math.round(position.get()),false,'pick');}}
  });

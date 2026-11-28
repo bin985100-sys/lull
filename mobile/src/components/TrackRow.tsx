@@ -1,8 +1,7 @@
 import { useTheme } from '@/theme/state';
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { memo, useCallback, useEffect, useRef } from 'react';
-import { Platform, View } from 'react-native';
-import { Pressable } from 'react-native-gesture-handler';
+import { Platform, Pressable, View } from 'react-native';
 import { SwipeToQueue } from '@/ui/SwipeToQueue';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 
@@ -25,10 +24,11 @@ type Props = { track: Track; list: Track[]; num?: number; sub?: boolean; right?:
 
 export const TrackRow = memo(function TrackRow({ track, list, num, sub, right = 'play', playlistId, noWarm }: Props) {
   const {colors:C}=useTheme();
+  const navigation=useNavigation();
   const swipeUntil=useRef(0);
   const swipeState=useCallback((active:boolean)=>{swipeUntil.current=active?Infinity:Date.now()+250;},[]);
-  const blocked=()=>Date.now()<swipeUntil.current;
-  const queue=useCallback(()=>{player.addToQueue(track);toast('Добавлено в очередь','queue');},[track]);
+  const blocked=()=>!navigation.isFocused()||Date.now()<swipeUntil.current;
+  const queue=useCallback(()=>{if(!navigation.isFocused())return;player.addToQueue(track);toast('Добавлено в очередь','queue');},[track,navigation]);
   const isCur = usePlayer((s) => currentTrack(s)?.id === track.id);
   const playing = usePlayer((s) => s.playing && currentTrack(s)?.id === track.id);
   const liked=useLibrary(s=>s.liked.some(t=>t.id===track.id));
