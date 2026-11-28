@@ -409,7 +409,11 @@ await test('перемотка вперёд не превращается в п�
  const stats=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(stats.some(x=>x.plays>0))throw Error('Seek was learned as an enjoyed full play');m.player.stop();
 });
 await test('быстрое пролистывание не портит вкус, реальный ранний пропуск учитывается',async()=>{
- const m=await freshApp();await m.player.play(LIST,'s0');await settle(300);m.player.next();await settle(5500);const before=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(before.some(x=>x.track.id==='s0'&&x.skips))throw Error('Quick browsing was counted as dislike');m.player.next();await settle(300);const after=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(!after.some(x=>x.track.id==='s1'&&x.skips===1&&x.skipTimes.length===1))throw Error('Audible early skip was not recorded');m.player.stop();
+ const m=await freshApp();await m.player.play(LIST,'s0');await settle(300);m.player.next();
+ // This checks the five-second threshold, independently of status delivery jitter.
+ globalThis.__syncPlaylistEvents=true;
+ try { await settle(6500); } finally { globalThis.__syncPlaylistEvents=false; }
+ const before=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(before.some(x=>x.track.id==='s0'&&x.skips))throw Error('Quick browsing was counted as dislike');m.player.next();await settle(300);const after=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(!after.some(x=>x.track.id==='s1'&&x.skips===1&&x.skipTimes.length===1))throw Error('Audible early skip was not recorded');m.player.stop();
 });
 console.log(`\n${pass} прошло, ${fail} упало`);
 process.exit(fail ? 1 : 0);
