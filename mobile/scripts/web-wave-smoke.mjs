@@ -135,9 +135,12 @@ try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_
    const beforeMood=await mini.getAttribute('aria-label');await page.getByRole('button',{name:'Спокойнее',exact:true}).click();await page.waitForTimeout(1800);
    if(await page.evaluate(()=>JSON.parse(localStorage.getItem('lull.taste.v1')).state.reco.waveMode)!=='calm')throw Error('Mood wheel did not commit');
    if(await mini.getAttribute('aria-label')!==beforeMood)throw Error('Mood change interrupted current audio');
+   const beforeScrollGeneration=await page.evaluate(()=>JSON.stringify(JSON.parse(localStorage.getItem('lull.wave.v1')).state.recentWaves[0]));
    const moodWheel=page.getByTestId('wave-mood-wheel');await moodWheel.scrollIntoViewIfNeeded();const wheelBounds=await moodWheel.boundingBox();await page.mouse.move(wheelBounds.x+wheelBounds.width/2,wheelBounds.y+wheelBounds.height/2);await page.mouse.wheel(0,80);
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('lull.taste.v1')).state.reco.waveMode==='energy',{},{timeout:5000});
    if(await mini.getAttribute('aria-label')!==beforeMood)throw Error('Wheel scrolling interrupted the sounding track');
+   await page.waitForFunction(before=>JSON.stringify(JSON.parse(localStorage.getItem('lull.wave.v1')).state.recentWaves[0])!==before,beforeScrollGeneration,{timeout:15000});
+   await page.waitForTimeout(900);
    console.log('MOOD_WHEEL_SCROLL_SETTLES_WITHOUT_AUDIO_CHANGE_OK');
    const energeticOrder=await snapshot(),energeticSong=await mini.getAttribute('aria-label');
    await page.getByRole('tab',{name:'Главная',exact:true}).click();await page.waitForTimeout(1000);
