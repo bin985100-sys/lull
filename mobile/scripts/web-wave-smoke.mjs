@@ -16,7 +16,7 @@ const radio=Array.from({length:40},(_,i)=>({...raw[0],id:'radio'+i,title:'Рад
 const sections=[{title:'Песни',layout:'tracks',items:raw.map(track=>({kind:'track',id:track.id,title:track.title,track}))}];
 const browser=await (engineName==='Chromium'?chromium:webkit).launch({headless:true,...(process.env.LULL_BROWSER_EXECUTABLE?{executablePath:process.env.LULL_BROWSER_EXECUTABLE}:{})});fs.mkdirSync('web-smoke-artifacts',{recursive:true});
 const pwa=process.argv.includes('--pwa');
-try{for(const width of (pwa?[402]:[412,840,1440])){
+try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_TEST_WIDTHS.split(',').map(Number):[412,840,1440])){
  const page=await browser.newPage({serviceWorkers:'block',viewport:{width,height:pwa?874:915},hasTouch:width<1000,...(pwa?{isMobile:true,deviceScaleFactor:3}:{})}),errors=[],seeds=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.__mediaActions={};const ms=navigator.mediaSession;if(ms){const proto=Object.getPrototypeOf(ms),original=proto.setActionHandler;Object.defineProperty(proto,'setActionHandler',{configurable:true,writable:true,value:function(action,handler){window.__mediaActions[action]=handler;return original.call(this,action,handler);}});}});
