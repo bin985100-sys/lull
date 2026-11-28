@@ -116,7 +116,7 @@ function TrackActions({ t, playlistId }: { t: Track; playlistId?: string }) {
           toast('Убрано из плейлиста', 'minus', { label: 'Вернуть', fn: () => useLibrary.getState().setPlaylistTracks(playlistId, before) });
         }} />
       ) : null}
-      <Item icon="eraser" label="Не рекомендовать трек" onPress={() => { closeSheet(); useTaste.getState().hideTrack(t); toast('Больше не будем предлагать этот трек', 'check', { label: 'Вернуть', fn: () => useTaste.getState().unhideTrack(t.id) }); }} />
+      <Item icon="eraser" label="Больше не включать" onPress={() => { closeSheet(); useTaste.getState().hideTrack(t); player.removeFromWave(t); toast('Трек скрыт из волны и рекомендаций', 'check', { label: 'Вернуть', fn: () => useTaste.getState().unhideTrack(t.id) }); }} />
       <Item icon="userMinus" label="Не рекомендовать исполнителя" onPress={() => { closeSheet(); useTaste.getState().hideArtist(t); toast(`${t.artist.split(',')[0]} скрыт из рекомендаций`, 'check', { label: 'Вернуть', fn: () => useTaste.getState().unhideArtist(artistKey(t)) }); }} />
       {t.artistId ? <Item icon="user" label="Перейти к исполнителю" onPress={() => go({ pathname: '/artist/[id]', params: { id: t.artistId, s: t.source === 'yt' ? 'yt' : 'audius' } })} /> : null}
       {t.albumId ? <Item icon="disc" label="Перейти к альбому" onPress={() => go({ pathname: '/playlist/[id]', params: { id: t.albumId, s: 'yt', k: 'album' } })} /> : null}

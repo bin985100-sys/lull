@@ -8,7 +8,7 @@ import { audius, type Artist, type Track } from '@/api/audius';
 import { lull } from '@/api/lull';
 import { useLibrary } from '@/store/library';
 import { artistKey, monthKey, prevMonthKey, useTaste, type WaveMode } from '@/store/taste';
-import { recordingKey, selectRecommendations, type Candidate, type SelectionPolicy } from './selection';
+import { recordingKey, selectRecommendations, type Candidate, type SelectionPolicy, type Recording } from './selection';
 
 const safe = <T,>(p: Promise<T>, d: T) => p.catch(() => d);
 
@@ -45,7 +45,7 @@ export function artistScores() {
 
 const knownArtists = () => new Set(artistScores().map((a) => a.key));
 
-function policy(mode: WaveMode, length: number, personal: boolean, seed: number, exclude: Track[] = []): SelectionPolicy {
+function policy(mode: WaveMode, length: number, personal: boolean, seed: number, exclude: Recording[] = []): SelectionPolicy {
   const taste = useTaste.getState(), lastPlayed = new Map<string, number>(), skips = new Map<string, number>();
   for (const month of Object.values(taste.months)) for (const stat of Object.values(month.tracks)) {
     const key = recordingKey(stat.track);
@@ -148,14 +148,14 @@ export async function recommended(s: AbortSignal): Promise<Track[]> {
 }
 
 /** Rotate between distinct taste anchors. One latest play cannot monopolize the pool. */
-export async function buildMyWave(signal: AbortSignal, opts: { seed?: number; length?: number; mode?: WaveMode; exclude?: Track[] } = {}): Promise<Track[]> {
+export async function buildMyWave(signal: AbortSignal, opts: { seed?: number; length?: number; mode?: WaveMode; exclude?: Recording[] } = {}): Promise<Track[]> {
   const seed = opts.seed ?? seedNow(), length = opts.length ?? 50, mode = opts.mode ?? useTaste.getState().reco.waveMode;
   const r = rng(seed), lib = useLibrary.getState(), taste = useTaste.getState(), excluded = opts.exclude ?? [];
   const eligible = (track: Track) => !taste.hiddenTracks[track.id] && !taste.hiddenArtists[artistKey(track)];
   const scored = artistScores(), top = pick(scored.slice(0, 12), 3, r);
   const history = Object.values(taste.months).flatMap(month => Object.values(month.tracks)).sort((a,b) => b.secs - a.secs).map(stat => stat.track);
-  const anchors = [...new Map(mix([...lib.liked, ...history, ...lib.history.slice(0, 30).map(h => h.track)], r)
-    .filter(t => t.source === 'yt' && eligible(t)).map(t => [artistKey(t), t])).values()].slice(0, 3);
+  const anchorPool = [...new Map(mix([...lib.liked, ...history, ...lib.history.slice(0, 30).map(h => h.track)], r)
+    .filter(t => t.source === 'yt' && eligible(t)).map(t => [artistKey(t), t])).values()],anchors=anchorPool.slice(0,3);
   const [radios, pages, mood, popular] = await Promise.all([
     Promise.all(anchors.map(t => waveResource(s => lull.upNext(t.id, s), [] as Track[], signal))),
     Promise.all(top.map(a => waveResource(s => a.source === 'audius' ? Promise.all([topOf(a,s), similarOf(a,s)]).then(([own,similar])=>({top:own,similar})) : lull.artist(a.id,s), null, signal))),
@@ -167,7 +167,22 @@ export async function buildMyWave(signal: AbortSignal, opts: { seed?: number; le
   if (signal.aborted) throw Object.assign(new Error('Wave cancelled'), { name: 'AbortError' });
   const pool = [...candidates(lib.liked, 'favorite'), ...candidates(pages.flatMap(p => p?.top ?? []), 'artist'),
     ...candidates(radios.flat(), 'radio'), ...candidates(fresh.flat(), 'discovery'), ...candidates(mood, 'mood'), ...candidates(popular, 'charts')];
-  const p = policy(mode, length, true, seed, excluded), result = selectRecommendations(pool, p);
+  const p = policy(mode, length, true, seed, excluded);
+  let result = selectRecommendations(pool, p);
+  if(excluded.length&&result.length<Math.min(8,length)){
+    // Several resets can exhaust the first three radios. Explore more anchors
+    // and catalog discoveries before considering recency relaxation; exclusions
+    // from previous waves remain strict in every fallback.
+    const extraArtists=scored.filter(a=>!top.some(t=>t.id===a.id)).slice(0,3);
+    const [moreRadio,moreArtists,discoveries]=await Promise.all([
+      Promise.all(anchorPool.slice(3,6).map(t=>waveResource(s=>lull.upNext(t.id,s),[] as Track[],signal))),
+      Promise.all(extraArtists.map(a=>waveResource(s=>topOf(a,s),[] as Track[],signal))),
+      waveResource(s=>lull.charts(s).then(sections=>sections.filter(x=>x.layout==='tracks').flatMap(x=>x.items).flatMap(c=>c.track?[c.track]:[])),[] as Track[],signal),
+    ]);
+    if(signal.aborted)throw Object.assign(new Error('Wave cancelled'),{name:'AbortError'});
+    pool.push(...candidates(moreRadio.flat(),'radio'),...candidates(moreArtists.flat(),'artist'),...candidates(discoveries,'discovery'));
+    result=selectRecommendations(pool,{...p,random:rng(seed)});
+  }
   // Small catalogs may relax recency; hidden/skipped/queued items never return.
   return result.length >= Math.min(8, length) ? result : selectRecommendations(pool, { ...p, random: rng(seed), allowRecent: true });
 }
@@ -204,7 +219,7 @@ function waveResource<T>(load: (signal: AbortSignal) => Promise<T>, fallback: T,
   });
 }
 
-export async function buildWave(seed: Track, mode: WaveMode, length: number, signal: AbortSignal, exclude: Track[] = []): Promise<Track[]> {
+export async function buildWave(seed: Track, mode: WaveMode, length: number, signal: AbortSignal, exclude: Recording[] = []): Promise<Track[]> {
   const ac = new AbortController(), abort = () => ac.abort();
   signal.addEventListener('abort', abort, { once: true });
   if (signal.aborted) ac.abort();
@@ -216,7 +231,7 @@ export async function buildWave(seed: Track, mode: WaveMode, length: number, sig
   } finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
 }
 
-async function assembleWave(seed: Track, mode: WaveMode, length: number, s: AbortSignal, exclude: Track[]): Promise<Track[]> {
+async function assembleWave(seed: Track, mode: WaveMode, length: number, s: AbortSignal, exclude: Recording[]): Promise<Track[]> {
   const lib = useLibrary.getState();
   const yt = seed.source === 'yt';
   const seedArtist = { id: seed.artistId, source: seed.source };

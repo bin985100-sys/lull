@@ -19,25 +19,25 @@ import { PlayPause } from '@/ui/PlayPause';
 import { WaveCoverDeck } from './WaveCoverDeck';
 import { offerWaveTracks, previewWaveTrack, useWavePresentation } from '@/reco/wave-presentation';
 import { useContentVisible } from '@/ui/MotionScope';
+import { openTrackActions } from './TrackRow';
 const key=(t:Track)=>t.source+':'+t.id;
 
 export function WaveHero({fallback,candidates,large=false,header,visible=true}:{fallback?:Track;candidates?:Track[];large?:boolean;header?:ReactNode;visible?:boolean}){
  const layout=useLayout(),narrow=layout.content<320,{height}=useWindowDimensions(),compact=height<650,{colors:C}=useTheme();
  const focused=useIsFocused(),contentVisible=useContentVisible(),live=focused&&visible&&contentVisible;
- const cur=usePlayer(currentTrack),queue=usePlayer(s=>s.queue),history=useLibrary(s=>s.history),liked=useLibrary(s=>s.liked);
+ const cur=usePlayer(currentTrack),history=useLibrary(s=>s.history),liked=useLibrary(s=>s.liked);
  const playing=usePlayer(s=>s.playing),wave=usePlayer(s=>s.wave);
  const session=usePlayer(s=>s.session),resetting=useWaveSession(s=>s.resetting);
  const seed=cur??history[0]?.track??liked[0]??fallback,busy=useWaveSession(s=>s.busy),error=useWaveSession(s=>s.error),mode=useTaste(s=>s.reco.waveMode);
- const idle=useWavePresentation(s=>s.idleTracks),previewKey=useWavePresentation(s=>s.previewKey);
+ const idle=useWavePresentation(s=>s.idleTracks),queueTracks=useWavePresentation(s=>s.queueTracks),previewKey=useWavePresentation(s=>s.previewKey);
  useEffect(()=>{if(!cur&&candidates?.length)offerWaveTracks([...(seed?[seed]:[]),...candidates]);},[cur,seed,candidates]);
  // The deck is a view of the audible queue. Opening it never prepares or owns
  // a second recommendation list beside an album, favourites or a playlist.
- const tracks=useMemo(()=>cur?queue.slice(wave?.startIndex??0):idle.length?idle:seed?[seed]:[],[cur,queue,wave,idle,seed]);
+ const tracks=useMemo(()=>cur?queueTracks:idle.length?idle:seed?[seed]:[],[cur,queueTracks,idle,seed]);
  const [settled,setSettled]=useState<Track|null>(null);
  const selected=tracks.find(t=>key(t)===previewKey)??cur??tracks[0]??seed,selectedPlaying=!!cur&&!!selected&&key(cur)===key(selected);
  useEffect(()=>{const timer=setTimeout(()=>setSettled(selected??null),140);return()=>clearTimeout(timer);},[selected]);
  const background=settled??selected,colors=useCoverColors(background?.artwork,background?.id??mode);
- useEffect(()=>{if(focused&&cur)previewWaveTrack(cur);},[focused,cur]);
  const cancelPreview=useCallback(()=>{const current=currentTrack();if(current)previewWaveTrack(current);},[]);
  const pick=useCallback((track:Track,kind:'pick'|'tap',deck:Track[])=>{const state=usePlayer.getState(),current=currentTrack(state);
   if(current){const offset=state.wave?.startIndex??0,index=state.queue.findIndex((t,i)=>i>=offset&&key(t)===key(track));if(index>=0){if(key(current)===key(track)){if(kind==='tap'||!state.playing)player.toggle();}else player.skipTo(index);return true;}return false;}
@@ -49,7 +49,7 @@ export function WaveHero({fallback,candidates,large=false,header,visible=true}:{
   <WaveBackdrop animate={visible} resetting={resetting} colors={colors}/><LinearGradient pointerEvents="none" colors={[C.bg,'transparent','transparent',C.bg]} locations={[0,.24,.68,1]} style={{position:'absolute',inset:0}}/>
   {header?<View style={{paddingHorizontal:layout.side,zIndex:1}}>{header}</View>:null}
   <View style={{flex:1,justifyContent:'center',alignItems:'center',paddingBottom:header?22:0,gap:8}}>
-   <WaveCoverDeck tracks={tracks} activeIndex={Math.max(0,tracks.findIndex(t=>selected&&key(t)===key(selected)))} compact={compact||narrow} enabled={live} resetting={resetting} contextKey={`${session}:${wave?.kind??'queue'}:${wave?.seed.id??'queue'}`} onSelect={pick} onPreview={previewWaveTrack} onCancel={cancelPreview}/>
+   <WaveCoverDeck tracks={tracks} activeIndex={Math.max(0,tracks.findIndex(t=>selected&&key(t)===key(selected)))} compact={compact||narrow} enabled={live} resetting={resetting} contextKey={`${session}:${wave?.kind??'queue'}:${wave?.seed.id??'queue'}`} onSelect={pick} onPreview={previewWaveTrack} onCancel={cancelPreview} onActions={openTrackActions}/>
    <Press accessibilityRole="button" accessibilityLabel={selectedPlaying?(playing?'Приостановить волну':'Продолжить волну'):'Включить мою волну'} disabled={resetting||(busy&&!cur)} onPress={()=>{haptic();if(selectedPlaying)player.toggle();else if(selected){if(cur)pick(selected,'pick',tracks);else void startMyWave(selected);}else router.push('/onboarding');}} style={{minHeight:84,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:narrow?10:14}}>
     <T style={{fontSize:narrow?27:34,fontFamily:F.bold,letterSpacing:-1.4,color:'#fff'}}>{wave?.kind==='track'?'По':'Моя'}</T>
     <View style={{width:narrow?48:56,height:narrow?48:56,borderRadius:30,backgroundColor:'#fff',alignItems:'center',justifyContent:'center'}}>{busy&&!cur?<ActivityIndicator color="#111"/>:<PlayPause playing={selectedPlaying&&playing} size={narrow?26:30} color="#111"/>}</View>

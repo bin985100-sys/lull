@@ -99,7 +99,7 @@ function engine() {
   log('engine: плеер создан');
   let said = false;
   pl.addListener('playlistStatusUpdate', (st) => {
-    if(loading||st.currentIndex!==pl?.currentIndex)return;
+    if(loading||!pl||!nativeLen||st.currentIndex!==pl.currentIndex||st.currentIndex>=nativeLen||st.trackCount!==pl.trackCount)return;
     if (startup && !loading && startup.id === currentTrack()?.id && (st.currentTime || 0) > 0) {
       log(`старт ${startup.id}: первый прогресс через ${Date.now() - startup.at} мс, local=${!!localAudio(startup.id)}`);
       startup = null;
@@ -115,7 +115,10 @@ function engine() {
     /* «трек закончился» верим, только если играл именно текущий трек, он реально дошёл до конца
        и с переключения прошло больше пары секунд: после clear() плеер присылает такой сигнал от прошлого трека */
     const real = st.didJustFinish && base + st.currentIndex === s.index && Date.now() - mountedAt > 2500
-      && (st.duration || 0) > 5 && (st.currentTime || 0) >= (st.duration || 0) - 2;
+      && (st.duration || 0) > 5 && (st.currentTime || 0) >= (st.duration || 0) - 2
+      // A delayed end event can have the same numeric index after a remount.
+      // The live source must also be at its end, not just the event payload.
+      && Math.abs(pl.currentTime-(st.currentTime||0))<2;
     if (st.didJustFinish && !real) log(`пропускаю ложный конец трека: i=${st.currentIndex} t=${st.currentTime}/${st.duration}`);
     if (real && !wantPlay) return;
     if (real && useSleep.getState().endTrack) { finishSleep(); return; }
@@ -315,8 +318,8 @@ function wipe(p: AudioPlaylist) {
   p.clear();
 }
 /* Переход внутри очереди: экран переключаем сразу, звук — когда сервер готов */
-async function jump(i: number, dir: 'next' | 'prev') {
-  try { await jumpInner(i, dir); } catch (e) { report(e, 'player.jump'); }
+async function jump(i: number, dir: 'next' | 'prev', resume = true) {
+  try { await jumpInner(i, dir, resume); } catch (e) { report(e, 'player.jump'); }
 }
 /* Поставить в плеер трек i очереди и следующий за ним, и сразу играть */
 function mount(i: number, resumeAt = 0) {
@@ -382,6 +385,7 @@ function ensureNext() {
   /* играющий в телефоне трек не трогаем, даже если приложение ещё не узнало о переходе на него */
   let nat = cur0();
   try { nat = Math.max(nat, pl.currentIndex); } catch {}
+  if(nat<0||nat>=nativeLen||pl.trackCount!==nativeLen)return;
   const cur = nat;
   const want = s.queue[base + cur + 1];
   // Priming and queue updates can both call ensureNext. Removing an unchanged
@@ -409,19 +413,19 @@ function syncNativeTrack() {
   onTrackStart();
 }
 
-async function jumpInner(i: number, dir: 'next' | 'prev') {
+async function jumpInner(i: number, dir: 'next' | 'prev', resume = true) {
   const seq = ++loadSeq;
   const t = usePlayer.getState().queue[i];
   if (!t) return;
-  wantPlay = true;
-  usePlayer.setState({ index: i, lastDir: dir, playing: true, error: null });
+  wantPlay = resume;
+  usePlayer.setState({ index: i, lastDir: dir, playing: resume, error: null });
   useProgress.setState({ time: 0, duration: t.duration || 0 });
   /* следующий трек уже лежит в плеере и готов — просто переходим на него, без перезагрузки */
   const k = i - base;
   if (pl && !loading && k > 0 && k < nativeLen && isPrimed(t)) {
     log(`быстрый переход: ${k} «${t.title}»`);
     /* прошлые треки из плеера не удаляем: удаление во время перехода опустошало плеер и трек замирал */
-    pl.skipTo(k); pl.play(); touch();
+    pl.skipTo(k); if(resume)pl.play();else pl.pause(); touch();
     mountedAt = Date.now();
     ensureNext(); watchdog(); onTrackStart();
     return;
@@ -493,13 +497,15 @@ export const player = {
     if (startId && cur?.id === startId && sameQueue && sameOrigin && !s.error) return player.toggle();
     let start = Math.max(0, ok.findIndex((t) => t.id === startId));
     let q = ok;
-    const shuf = opts.shuffle ?? s.shuffle;
+    // Choosing a list/song starts that list in its displayed order. Shuffle is
+    // explicit for this context, never inherited from an earlier album/radio.
+    const shuf = opts.shuffle ?? false;
     if (shuf) {
       const first = startId ? ok[start] : ok[Math.floor(Math.random() * ok.length)];
       q = [first, ...shuffled(ok.filter((t) => t !== first))];
       start = 0;
     }
-    if (opts.shuffle !== undefined) usePlayer.setState({ shuffle: opts.shuffle });
+    usePlayer.setState({ shuffle: shuf });
     if (!shuf && pl && !loading && start === s.index + 1 && nativeLen === start - base + 1 &&
         stagedTail === trackKey(q[start]) && q.every((t, i) => s.queue[i] && trackKey(t) === trackKey(s.queue[i]))) {
       usePlayer.setState({ queue: q, wave: opts.wave ? { seed: q[start], startIndex: start, kind: opts.wave === 'personal' ? 'personal' : 'track' } : null });
@@ -584,6 +590,18 @@ export const player = {
     const q = s.queue.slice(); q.splice(i, 1);
     usePlayer.setState({ queue: q });
     ensureNext();
+  },
+  /** Blocking a recommendation also removes its already prepared wave entries. */
+  removeFromWave(track: Track) {
+    syncNativeTrack();
+    const s=usePlayer.getState(),cur=currentTrack(s);
+    if(!s.wave||!cur)return;
+    const q=[...s.queue.slice(0,s.index+1),...s.queue.slice(s.index+1).filter(t=>trackKey(t)!==trackKey(track))];
+    usePlayer.setState({queue:q});ensureNext();
+    if(trackKey(cur)===trackKey(track)){
+      if(q[s.index+1])void jump(s.index+1,'next',s.playing);
+      else {wantPlay=false;pl?.pause();usePlayer.setState({playing:false,buffering:false});}
+    }
   },
   move(from: number, to: number) {
     syncNativeTrack();

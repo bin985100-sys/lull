@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lull",
     "slug": "lull",
-    "version": "0.4.11",
+    "version": "0.4.12",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "lull",
@@ -16,7 +16,7 @@
           "audio"
         ]
       },
-      "buildNumber": "22"
+      "buildNumber": "23"
     },
     "android": {
       "package": "website.lull.app",
@@ -29,7 +29,7 @@
       "permissions": [
         "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
       ],
-      "versionCode": 22
+      "versionCode": 23
     },
     "web": {
       "output": "single",

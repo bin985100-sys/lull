@@ -20,6 +20,7 @@ globalThis.__makePlaylist = () => {
     sources: [], currentIndex: 0, playing: false, time: 0, loop: 'none', log: [], isLoaded:true,isBuffering:false,
     get currentTime(){return p.time;},get duration(){return 200;},
     addListener(ev, f) { (L[ev] ||= []).push(f); return { remove() {} }; },
+    deliverStatus(status) { emit('playlistStatusUpdate',status); },
     get trackCount() { return p.sources.length; },
     /* как Media3: номер текущего трека вне списка — медиасессия роняет приложение (Invalid PlayerInfo update) */
     check(what) { if (p.sources.length && p.currentIndex >= p.sources.length) (globalThis.__reports ||= []).push(`ВЫЛЕТ Invalid PlayerInfo update после ${what}: трек ${p.currentIndex} при ${p.sources.length}`); },
@@ -379,6 +380,21 @@ await test('Рекомендации в конце альбома дополня
  m.player.startWave([LIST[2],T('after-album')],{keepContext:true,expected:{session,trackKey:'yt:s2'}});
  if(native.sources[native.currentIndex]!==current||native.time!==42||m.usePlayer.getState().wave)throw Error('Догрузка в конце альбома перезапустила песню или включила волну');
  if(m.usePlayer.getState().queue.map(t=>t.id).join()!=='s0,s1,s2,after-album')throw Error('Потеряны треки альбома');m.player.stop();
+});
+await test('Выбор песни из альбома после перемешанной волны сохраняет выбранную позицию и порядок',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0',{shuffle:true,wave:'personal'});await settle(250);
+ await m.player.play(LIST,'s3');await settle(450);const s=m.usePlayer.getState();if(s.index!==3||s.shuffle||s.queue.some((t,i)=>t.id!==LIST[i].id))throw Error('Унаследован случайный порядок');if(same(m,'Выбранный альбом')!=='s3')throw Error('Выбранная песня пропущена');m.player.next();await settle(450);if(same(m,'Следующая по альбому')!=='s4')throw Error('Нарушен порядок альбома');m.player.stop();
+});
+await test('Скрытый трек удаляется из уже подготовленного продолжения волны',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0',{wave:'personal'});await settle(500);m.player.removeFromWave(LIST[1]);m.player.next();await settle(500);if(same(m,'После скрытого')!=='s2')throw Error('Скрытый трек остался в окне плеера');if(m.usePlayer.getState().queue.some(t=>t.id==='s1'))throw Error('Скрытый трек остался в очереди');m.player.stop();
+});
+await test('Скрытие остановленного текущего трека не запускает звук и не меняет альбомы',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0',{wave:'personal'});await settle(500);m.player.toggle();m.player.removeFromWave(LIST[0]);await settle(500);if(m.currentTrack().id!=='s1'||m.usePlayer.getState().playing||globalThis.__pl.playing)throw Error('Скрытие возобновило звук');m.player.stop();await m.player.play(LIST,'s0');const queue=m.usePlayer.getState().queue;m.player.removeFromWave(LIST[1]);if(m.usePlayer.getState().queue!==queue)throw Error('Изменён исходный альбом');m.player.stop();
+});
+await test('Старый сигнал конца с тем же индексом не останавливает новый живой источник',async()=>{
+ const m=await freshApp();await m.player.play([LIST[0]],'s0');await settle(2700);const p=globalThis.__pl;p.time=12;
+ p.deliverStatus({playing:true,isLoaded:true,isBuffering:false,currentTime:200,duration:200,currentIndex:0,trackCount:1,didJustFinish:true});await sleep(140);
+ if(!m.usePlayer.getState().playing||m.currentTrack().id!=='s0')throw Error('Запоздалый конец принят за конец текущего источника');m.player.stop();
 });
 console.log(`\n${pass} прошло, ${fail} упало`);
 process.exit(fail ? 1 : 0);

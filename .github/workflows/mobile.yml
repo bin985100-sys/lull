@@ -37,7 +37,7 @@ jobs:
       - name: Тесты плеера
         run: node scripts/player.test.mjs
       - name: Тесты продолжения волны
-        run: node scripts/wave-session.test.mjs
+        run: node scripts/wave-session.test.mjs && node scripts/wave-presentation.test.mjs && node scripts/mood-wheel-events.test.mjs
       - name: Тесты источников волны и ограничений ожидания
         run: node scripts/wave-engine.test.mjs
       - name: 1800 сценариев персональных рекомендаций

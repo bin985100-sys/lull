@@ -3,18 +3,28 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { type Track } from '@/api/audius';
 import { currentTrack, player, usePlayer } from '@/player/player';
-import { useTaste, type WaveMode } from '@/store/taste';
+import { artistKey, useTaste, type WaveMode } from '@/store/taste';
 import { useConnectivity } from '@/store/connectivity';
 import { buildMyWave, buildWave, recommendationKey, seedNow } from './engine';
+import { recordingKey, type Recording } from './selection';
 
 type WaveSession = {
   autoContinue: boolean; active: boolean; busy: boolean;
   seed: Track | null; tracks: Track[]; error: string | null;
   resetting: boolean; resetEpoch: number;
+  recentWaves: Recording[][];
 };
 export const useWaveSession = create<WaveSession>()(persist((): WaveSession => ({
-  autoContinue: true, active: false, busy: false, seed: null, tracks: [], error: null, resetting: false, resetEpoch: 0,
-}), { name: 'lull.wave.v1', storage: createJSONStorage(() => AsyncStorage), partialize: s => ({ autoContinue: s.autoContinue }) }));
+  autoContinue: true, active: false, busy: false, seed: null, tracks: [], error: null, resetting: false, resetEpoch: 0, recentWaves: [],
+}), { name: 'lull.wave.v1', storage: createJSONStorage(() => AsyncStorage), partialize: s => ({ autoContinue: s.autoContinue, recentWaves: s.recentWaves }) }));
+
+function rememberWave(tracks: Track[]) {
+  if (!tracks.length) return;
+  const rows=[...new Map(tracks.map(t=>[recordingKey(t),{id:t.id,source:t.source}])).values()].slice(-100);
+  const previous=useWaveSession.getState().recentWaves;
+  if(previous[0]?.map(recordingKey).join('|')===rows.map(recordingKey).join('|'))return;
+  useWaveSession.setState({recentWaves:[rows,...previous].slice(0,8)});
+}
 
 const key = (t: Track) => `${t.source || 'audius'}:${t.id}`;
 type Intent = 'preview' | 'continue' | 'manual' | 'refresh';
@@ -44,6 +54,10 @@ function apply(seed: Track, tracks: Track[], intent: Intent, kind: Kind) {
   // Refill appends after the visible upcoming songs; it must never replace the
   // final two cards just because their queue was not edited during the request.
   if (intent === 'continue') tracks = preserveUpcoming(seed, tracks);
+  // Feedback may arrive while the network is assembling this batch. Recheck
+  // at commit time as well as in the recommendation engine's initial snapshot.
+  const taste=useTaste.getState();
+  tracks=tracks.filter((t,i)=>i===0||(!taste.hiddenTracks[t.id]&&!taste.hiddenArtists[artistKey(t)]));
   if (cur && !s.playing && intent !== 'manual') { pending = { seed: key(seed), session: s.session, tracks, queue: s.queue, intent, kind }; return; }
   applying = true;
   try {
@@ -81,7 +95,7 @@ function begin(seed: Track, mode: WaveMode, intent: Intent, kind: Kind = 'track'
   })() : Promise.resolve();
   // The album is a listening context, not a source to silently recycle as radio.
   // Explicit manual queue entries are retained separately by the player.
-  const excluded = state.queue.length ? state.queue : [seed];
+  const excluded = [...new Map([...(state.queue.length ? state.queue : [seed]), ...useWaveSession.getState().recentWaves.flat()].map(t=>[recordingKey(t),t])).values()];
   const result = cached ? Promise.resolve(cached) : kind === 'personal'
     ? buildMyWave(r.controller.signal, { mode, length, seed: seedNow(++personalGeneration), exclude: excluded }).then(list => intent !== 'manual' ? [seed, ...list] : list)
     : buildWave(seed, mode, length, r.controller.signal, excluded);
@@ -92,7 +106,11 @@ function begin(seed: Track, mode: WaveMode, intent: Intent, kind: Kind = 'track'
     if (list.length < 2) throw Error('Пока не нашли похожие треки. Попробуй другой характер волны.');
     if (kind === 'track') prepared = { seed: key(seed), mode, length, taste, tracks: list, session: now.session };
     useWaveSession.setState({ seed, tracks: list, error: null });
-    if (r.intent !== 'preview') return Promise.resolve(apply(seed, now.queue === r.queue || (kind === 'personal' && r.intent === 'manual') ? list : preserveUpcoming(seed, list), r.intent, kind)).then(result => result !== false);
+    if (r.intent !== 'preview') return Promise.resolve(apply(seed, now.queue === r.queue || (kind === 'personal' && r.intent === 'manual') ? list : preserveUpcoming(seed, list), r.intent, kind)).then(result => {
+      if(result===false)return false;
+      if(r.intent==='manual'||r.intent==='refresh')rememberWave(list);
+      return true;
+    });
     return true;
   }).catch(e => {
     if (request === r && !r.controller.signal.aborted) {
@@ -140,6 +158,8 @@ export function startMyWave(fallback?: Track) {
   // A refill contains the sounding seed. A reset must get a fresh request,
   // otherwise upgrading that refill would resume the old paused recording.
   cancel();
+  const state=usePlayer.getState();
+  if(state.wave)rememberWave(state.queue.slice(state.wave.startIndex));
   const epoch = useWaveSession.getState().resetEpoch + 1;
   if (currentTrack() && usePlayer.getState().playing) player.toggle();
   useWaveSession.setState({ resetting: true, resetEpoch: epoch });

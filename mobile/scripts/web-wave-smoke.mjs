@@ -12,7 +12,7 @@ await new Promise(r=>server.listen(18884,'127.0.0.1',r));
 const raw=Array.from({length:10},(_,i)=>({id:'song'+i,title:'Песня '+i,artists:[{id:'artist'+i%3,name:'Артист '+i%3}],durationSec:60,thumb:base+'/icons/icon-192.png?album='+(i<5?'A':'B')}));
 const tracks=raw.map(t=>({id:t.id,title:t.title,artist:t.artists[0].name,artistId:t.artists[0].id,duration:60,source:'yt',streamable:true,artwork:t.thumb}));
 // Album and radio must be disjoint: reusing the album as radio hides ownership bugs.
-const radio=Array.from({length:40},(_,i)=>({...raw[0],id:'radio'+i,title:'Радио '+i,artists:[{id:'new'+i,name:'Новый артист '+i}]}));
+const radio=Array.from({length:200},(_,i)=>({...raw[0],id:'radio'+i,title:'Радио '+i,artists:[{id:'new'+i,name:'Новый артист '+i}]}));
 const sections=[{title:'Песни',layout:'tracks',items:raw.map(track=>({kind:'track',id:track.id,title:track.title,track}))}];
 const browser=await (engineName==='Chromium'?chromium:webkit).launch({headless:true,...(process.env.LULL_BROWSER_EXECUTABLE?{executablePath:process.env.LULL_BROWSER_EXECUTABLE}:{})});fs.mkdirSync('web-smoke-artifacts',{recursive:true});
 const pwa=process.argv.includes('--pwa');
@@ -125,8 +125,11 @@ try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_
    if(await page.evaluate(source=>window.__audios.some(a=>a.src===source&&!a.paused),oldSource))throw Error('Reset resumed the old paused song');
    await page.getByTestId('wave-assembling').waitFor({state:'hidden',timeout:25000});await page.waitForTimeout(1100);
    if(await reset.isDisabled())throw Error('Reset stayed disabled after the first wave');
+   const firstGeneration=await page.evaluate(()=>JSON.parse(localStorage.getItem('lull.wave.v1')).state.recentWaves[0].map(t=>t.source+':'+t.id));
    const firstReset=await mini.getAttribute('aria-label');await reset.click();await page.getByTestId('wave-assembling').waitFor();await page.getByTestId('wave-assembling').waitFor({state:'hidden',timeout:25000});await page.waitForTimeout(1100);
    if(await reset.isDisabled()||await mini.getAttribute('aria-label')===firstReset)throw Error('Repeated reset did not start a different wave');
+   const secondGeneration=await page.evaluate(()=>JSON.parse(localStorage.getItem('lull.wave.v1')).state.recentWaves[0].map(t=>t.source+':'+t.id));
+   if(secondGeneration.some(id=>firstGeneration.includes(id)))throw Error('Reset recycled an earlier wave');
    const resetFrames=await page.evaluate(()=>window.__resetFrames),viewportHeight=page.viewportSize().height;if(!resetFrames.some(f=>f.background>.02&&f.background<.98)||!resetFrames.some(f=>f.background<.05)||!resetFrames.some(f=>f.y>=0&&f.y<viewportHeight))throw Error('Missing dimming / scroll-to-top transition '+JSON.stringify(resetFrames));
    console.log('REPEATED_RESET_PAUSES_OLD_AUDIO_DIMS_AND_SCROLLS_TO_TOP_OK');
    const beforeMood=await mini.getAttribute('aria-label');await page.getByRole('button',{name:'Спокойнее',exact:true}).click();await page.waitForTimeout(1800);
@@ -136,6 +139,13 @@ try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('lull.taste.v1')).state.reco.waveMode==='energy',{},{timeout:5000});
    if(await mini.getAttribute('aria-label')!==beforeMood)throw Error('Wheel scrolling interrupted the sounding track');
    console.log('MOOD_WHEEL_SCROLL_SETTLES_WITHOUT_AUDIO_CHANGE_OK');
+   const energeticOrder=await snapshot(),energeticSong=await mini.getAttribute('aria-label');
+   await page.getByRole('tab',{name:'Главная',exact:true}).click();await page.waitForTimeout(1000);
+   if(JSON.stringify(await snapshot())!==JSON.stringify(energeticOrder))throw Error('Home replaced a wave with non-default mood');
+   await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForTimeout(1200);
+   if(JSON.stringify(await snapshot())!==JSON.stringify(energeticOrder)||await mini.getAttribute('aria-label')!==energeticSong)throw Error('Tab restoration changed the selected mood/queue');
+   if(await page.evaluate(()=>JSON.parse(localStorage.getItem('lull.taste.v1')).state.reco.waveMode)!=='energy')throw Error('Tab restoration silently changed the wave mood');
+   console.log('NON_DEFAULT_MOOD_HOME_WAVE_ORDER_AND_AUDIO_PRESERVED_OK');
    for(const text of ['Музыка не заканчивается','25 треков','Живой фон','Применить к текущему треку'])if(await page.getByText(text,{exact:true}).count())throw Error('Removed wave control remains: '+text);
    console.log('PERSONAL_WAVE_RESET_AND_MOOD_WITHOUT_AUDIO_INTERRUPT_OK');
   }

@@ -8,5 +8,9 @@ previewWaveTrack(c);offerWaveTracks([b,a,c]);assert.deepEqual(useWavePresentatio
 globalThis.__presentationPlayer.setState({session:1,queue:[b,a,c],index:0});assert.equal(useWavePresentation.getState().previewKey,'yt:b');
 previewWaveTrack(c);globalThis.__presentationPlayer.setState({queue:[b,a,c]});assert.equal(useWavePresentation.getState().previewKey,'yt:c','unrelated queue publication must not reset the preview');
 globalThis.__presentationPlayer.setState({index:1});assert.equal(useWavePresentation.getState().previewKey,'yt:a');
+const canonical=useWavePresentation.getState().queueTracks;assert.deepEqual(canonical.map(t=>t.id),['b','a','c']);
+for(let i=0;i<8;i++){globalThis.__presentationPlayer.setState({expanded:i%2===0,playing:i%2===0});assert.equal(useWavePresentation.getState().queueTracks,canonical);}
+globalThis.__presentationPlayer.setState({wave:{seed:a,startIndex:1,kind:'track'}});assert.deepEqual(useWavePresentation.getState().queueTracks.map(t=>t.id),['a','c']);
+previewWaveTrack(c);assert.equal(useWavePresentation.getState().previewKey,'yt:c');assert.deepEqual(useWavePresentation.getState().queueTracks.map(t=>t.id),['a','c']);
 assert.deepEqual(useWavePresentation.getState().idleTracks.map(t=>t.id),['a','b','c']);
 console.log('Shared wave presentation: stable first deck, provider-safe deduplication, shared preview, real-track synchronization and no tab reshuffle passed');

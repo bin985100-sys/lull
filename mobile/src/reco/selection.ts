@@ -1,7 +1,8 @@
 import type { Track } from '@/api/audius';
 import type { WaveMode } from '@/store/taste';
 
-export const recordingKey = (track: Track) => `${track.source || 'audius'}:${track.id}`;
+export type Recording = Pick<Track, 'source' | 'id'>;
+export const recordingKey = (track: Recording) => `${track.source || 'audius'}:${track.id}`;
 const artist = (track: Track) => track.artistId || `n:${track.artist.toLowerCase()}`;
 export type RecoSource = 'radio' | 'artist' | 'favorite' | 'discovery' | 'mood' | 'charts';
 export type Candidate = { track: Track; source: RecoSource; affinity?: number };
