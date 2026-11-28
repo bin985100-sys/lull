@@ -7,7 +7,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type { Source, Track } from '@/api/audius';
 
 export type ArtistStat = { key: string; id: string; name: string; source?: Source; secs: number; plays: number; first: number };
-export type TrackStat = { track: Track; secs: number; plays: number; skips: number; last: number };
+export type TrackStat = { track: Track; secs: number; plays: number; skips: number; last: number; skipTimes?: number[] };
 export type MonthStat = { secs: number; artists: Record<string, ArtistStat>; tracks: Record<string, TrackStat>; days: Record<string, number> };
 
 export type Balance = 0 | 1 | 2 | 3 | 4; // только любимое … только новое
@@ -82,6 +82,7 @@ export const useTaste = create<Taste>()(
         if (!s.reco.useSkips) return;
         const { mk, m, tr } = touch(s, t);
         tr.skips += 1;
+        tr.skipTimes=[...(tr.skipTimes||[]).filter(at=>at>Date.now()-7*86400_000),Date.now()].slice(-8);
         const ak = artistKey(t);
         set({ months: { ...s.months, [mk]: { ...m, tracks: { ...m.tracks, [t.id]: tr } } }, artistSkips: { ...s.artistSkips, [ak]: (s.artistSkips[ak] || 0) + 1 } });
       },

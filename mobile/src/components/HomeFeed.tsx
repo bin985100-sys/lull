@@ -16,6 +16,7 @@ import { WaveHero } from './WaveHero';
 import { WaveArt } from '@/ui/WaveArt';
 import { TrackRow } from './TrackRow';
 import { ListeningHighlights } from './ListeningHighlights';
+import { personalCatalog, recommendationKey, seedNow } from '@/reco/engine';
 
 type FeedBlock={key:string;node:ReactNode};
 const viewConfig={itemVisiblePercentThreshold:1};
@@ -27,6 +28,7 @@ export default function HomeFeed(){
  const history=useLibrary(s=>s.history),liked=useLibrary(s=>s.liked),artists=useLibrary(s=>s.favArtists);
  useMixSeed(s=>s.n);useTaste(s=>s.reco);useTaste(s=>s.hiddenTracks);useTaste(s=>s.hiddenArtists);const mix=getMix('foryou'),following=getMix('recommended');
  const personal=useData('mix:'+mix.id,mix.load),next=useData('mix:'+following.id,following.load);
+ const catalog=useData('personal-catalog:'+seedNow(11)+':'+recommendationKey(),personalCatalog);
  const charts=useData('charts',s=>lull.charts(s)),home=useData('home',s=>lull.home(undefined,s));
  const blocks=useMemo(()=>{
   const favorites=liked.length?liked.slice(0,12):personal.data?.slice(0,8)??[];
@@ -35,13 +37,15 @@ export default function HomeFeed(){
    {key:'moods',node:<MoodTiles/>}];
   if(artists.length)rows.push({key:'artists',node:<View><SectionHead title="Те, кого ты любишь"/><ArtistRail items={artists.slice(0,10)}/></View>});
   if(next.data?.length)rows.push({key:'next',node:<View><SectionHead title="Следом за твоим вкусом" more="Все" onMore={()=>router.push({pathname:'/mix/[id]',params:{id:'recommended'}})}/>{next.data.slice(0,4).map(t=><TrackRow key={t.id} track={t} list={next.data!} sub right="plus"/>)}</View>});
+  if(catalog.data?.artists.length)rows.push({key:'discover-artists',node:<View><SectionHead title="Открой исполнителей"/><ArtistRail items={catalog.data.artists}/></View>});
+  if(catalog.data?.albums.length)rows.push({key:'personal-albums',node:<View><SectionHead title="Альбомы для тебя"/><CardRail items={catalog.data.albums}/></View>});
   for(const [kind,sections] of [['releases',charts.data],['shelves',home.data]] as const){
    for(const [i,section] of (sections??[]).filter(s=>s.layout==='cards'&&s.items.length).slice(0,2).entries())rows.push({key:kind+i,node:<Sections sections={[{...section,items:section.items.slice(0,12)}]}/>});
   }
   if(history.length>2)rows.push({key:'history',node:<View><SectionHead title="Хочется повторить" more="История" onMore={()=>router.push('/history')}/><CardRail items={Array.from(new Map(history.map(h=>[h.track.id,h.track])).values()).slice(0,10).map(t=>({kind:'track',id:t.id,title:t.title,subtitle:t.artist,image:t.artwork,track:t}))}/></View>});
   rows.push({key:'highlights',node:<ListeningHighlights active ready/>});
   return rows;
- },[liked,artists,history,personal.data,personal.error,personal.reload,next.data,charts.data,home.data]);
+ },[liked,artists,history,personal.data,personal.error,personal.reload,next.data,charts.data,home.data,catalog.data]);
  return <ScreenList testID="home-feed" data={blocks} keyExtractor={item=>item.key} initialNumToRender={1} maxToRenderPerBatch={2} windowSize={3} updateCellsBatchingPeriod={32} removeClippedSubviews={false}
   viewabilityConfig={viewConfig} onViewableItemsChanged={onViewable} ItemSeparatorComponent={gap}
   onScrollBeginDrag={()=>setScrolling(true)} onScrollEndDrag={()=>setScrolling(false)} onMomentumScrollBegin={()=>setScrolling(true)} onMomentumScrollEnd={()=>setScrolling(false)}

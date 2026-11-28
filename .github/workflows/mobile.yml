@@ -41,7 +41,7 @@ jobs:
       - name: Тесты источников волны и ограничений ожидания
         run: node scripts/wave-engine.test.mjs
       - name: 1800 сценариев персональных рекомендаций
-        run: node scripts/recommendation-scenarios.test.mjs
+        run: node scripts/recommendation-scenarios.test.mjs && node scripts/taste-profile.test.mjs
       - name: Тесты 3D-карусели
         run: node scripts/deck.test.mjs
       - name: Жесты карусели, офлайн-библиотека и сплошные фоны

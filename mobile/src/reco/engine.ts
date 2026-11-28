@@ -7,7 +7,8 @@
 import { audius, type Artist, type Track } from '@/api/audius';
 import { lull } from '@/api/lull';
 import { useLibrary } from '@/store/library';
-import { artistKey, monthKey, prevMonthKey, useTaste, type WaveMode } from '@/store/taste';
+import { artistKey, useTaste, type WaveMode } from '@/store/taste';
+import { buildTasteProfile, tasteAnchors } from './taste-profile';
 import { recordingKey, selectRecommendations, type Candidate, type SelectionPolicy, type Recording } from './selection';
 
 const safe = <T,>(p: Promise<T>, d: T) => p.catch(() => d);
@@ -22,39 +23,19 @@ function mix<T>(list: T[], r: () => number) { const a = list.slice(); for (let i
 const pick = <T,>(list: T[], n: number, r: () => number) => mix(list, r).slice(0, n);
 
 /* ---------- профиль вкуса ---------- */
-export function artistScores() {
-  const t = useTaste.getState();
-  const lib = useLibrary.getState();
-  const score = new Map<string, { key: string; id: string; name: string; source?: string; score: number }>();
-  const add = (key: string, id: string, name: string, source: string | undefined, v: number) => {
-    const cur = score.get(key) ?? { key, id, name, source, score: 0 };
-    cur.score += v; if (!cur.id && id) cur.id = id;
-    score.set(key, cur);
-  };
-  for (const [mk, w] of [[monthKey(), 1], [prevMonthKey(), 0.5]] as const) {
-    const m = t.months[mk];
-    if (!m) continue;
-    for (const a of Object.values(m.artists)) add(a.key, a.id, a.name, a.source, w * (Math.log2(1 + a.secs / 60) * 2 + a.plays * 0.5));
-  }
-  lib.liked.forEach((tr) => add(artistKey(tr), tr.artistId, tr.artist.split(',')[0], tr.source, 2));
-  lib.favArtists.forEach((a) => add(a.id, a.id, a.name, a.source, 4));
-  for (const [k, n] of Object.entries(t.artistSkips)) { const c = score.get(k); if (c) c.score -= n * 0.7; }
-  for (const k of Object.keys(t.hiddenArtists)) score.delete(k);
-  return [...score.values()].filter((x) => x.score > 0 && x.id).sort((a, b) => b.score - a.score);
-}
-
-const knownArtists = () => new Set(artistScores().map((a) => a.key));
+const tasteProfile=()=>buildTasteProfile(useTaste.getState(),useLibrary.getState());
+export function artistScores(){return tasteProfile().artists;}
+const knownArtists=()=>tasteProfile().known;
 
 function policy(mode: WaveMode, length: number, personal: boolean, seed: number, exclude: Recording[] = []): SelectionPolicy {
-  const taste = useTaste.getState(), lastPlayed = new Map<string, number>(), skips = new Map<string, number>();
+  const taste = useTaste.getState(), profile=tasteProfile(), lastPlayed = new Map<string, number>();
   for (const month of Object.values(taste.months)) for (const stat of Object.values(month.tracks)) {
     const key = recordingKey(stat.track);
     lastPlayed.set(key, Math.max(lastPlayed.get(key) || 0, stat.last));
-    skips.set(key, (skips.get(key) || 0) + (stat.skips || 0));
   }
-  return { ...taste.reco, mode, length, personal, knownArtists: knownArtists(), random: rng(seed), now: Date.now(),
+  return { ...taste.reco, mode, length, personal, knownArtists: profile.known, artistAffinity:profile.affinities, random: rng(seed), now: Date.now(),
     liked: new Set(useLibrary.getState().liked.map(recordingKey)), hiddenTracks: new Set(Object.keys(taste.hiddenTracks)),
-    hiddenArtists: new Set(Object.keys(taste.hiddenArtists)), skipped: new Set([...skips].filter(([, n]) => n >= 2).map(([key]) => key)),
+    hiddenArtists: new Set(Object.keys(taste.hiddenArtists)), skipped: profile.cooling,
     lastPlayed, exclude: new Set(exclude.map(recordingKey)) };
 }
 const candidates = (tracks: Track[], source: Candidate['source']): Candidate[] => tracks.map(track => ({ track, source }));
@@ -63,7 +44,7 @@ const candidates = (tracks: Track[], source: Candidate['source']): Candidate[] =
 export function recommendationKey() {
   const taste = useTaste.getState(), lib = useLibrary.getState();
   const text = JSON.stringify([taste.reco, Object.keys(taste.hiddenTracks), Object.keys(taste.hiddenArtists),
-    lib.liked.map(recordingKey), lib.favArtists.map(a => a.id), [...new Set(lib.history.slice(0, 30).map(h => artistKey(h.track)))].sort()]);
+    lib.liked.map(recordingKey), lib.favArtists.map(a => a.id), (lib.playlists||[]).map(p=>[p.id,p.tracks.map(recordingKey)]), tasteProfile().artists.slice(0,12).map(a=>[a.key,Math.floor(a.score)]), [...new Set(lib.history.slice(0, 30).map(h => artistKey(h.track)))].sort()]);
   let hash = 2166136261;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(36);
@@ -137,6 +118,24 @@ const chipTracks = async (chip: string | null, s: AbortSignal) => {
   return secs.flatMap((x) => x.items).filter((c) => c.track).map((c) => c.track!);
 };
 
+/** Artist and album discovery uses the same profile as track recommendations. */
+export async function personalCatalog(signal:AbortSignal){
+  const profile=tasteProfile(),hidden=useTaste.getState().hiddenArtists;
+  const random=rng(seedNow(11));
+  const anchors=profile.artists.slice(0,12).map(a=>({a,rank:-Math.log(Math.max(.000001,random()))/Math.max(.1,a.score)})).sort((a,b)=>a.rank-b.rank).slice(0,4).map(row=>row.a);
+  if(!anchors.length)return {artists:[] as Artist[],albums:[] as import('@/api/lull').Card[]};
+  const pages=await Promise.all(anchors.map(a=>waveResource(s=>a.source==='audius'?Promise.resolve(null):lull.artist(a.id,s),null,signal)));
+  if(signal.aborted)throw Object.assign(new Error('Recommendations cancelled'),{name:'AbortError'});
+  const artists=new Map<string,Artist>(),albums=new Map<string,import('@/api/lull').Card>();
+  for(const page of pages){
+    for(const a of page?.similar||[])if(!hidden[a.id]&&!profile.known.has(a.id)&&!artists.has(a.id))artists.set(a.id,a);
+    // Round-robin interest groups, rather than filling the shelf from one artist.
+  }
+  const groups=pages.map(page=>mix((page?.sections||[]).flatMap(section=>section.items).filter(card=>card.kind==='album'),random));
+  for(let index=0;index<3;index++)for(const group of groups){const card=group[index];if(card&&!albums.has(card.id))albums.set(card.id,card);}
+  return {artists:[...artists.values()].slice(0,10),albums:[...albums.values()].slice(0,12)};
+}
+
 /* ---------- «Для тебя» ---------- */
 export async function forYou(s: AbortSignal, seed = seedNow()): Promise<Track[]> {
   return buildMyWave(s, { seed, length: 60, mode: 'sound' });
@@ -151,11 +150,9 @@ export async function recommended(s: AbortSignal): Promise<Track[]> {
 export async function buildMyWave(signal: AbortSignal, opts: { seed?: number; length?: number; mode?: WaveMode; exclude?: Recording[] } = {}): Promise<Track[]> {
   const seed = opts.seed ?? seedNow(), length = opts.length ?? 50, mode = opts.mode ?? useTaste.getState().reco.waveMode;
   const r = rng(seed), lib = useLibrary.getState(), taste = useTaste.getState(), excluded = opts.exclude ?? [];
-  const eligible = (track: Track) => !taste.hiddenTracks[track.id] && !taste.hiddenArtists[artistKey(track)];
-  const scored = artistScores(), top = pick(scored.slice(0, 12), 3, r);
-  const history = Object.values(taste.months).flatMap(month => Object.values(month.tracks)).sort((a,b) => b.secs - a.secs).map(stat => stat.track);
-  const anchorPool = [...new Map(mix([...lib.liked, ...history, ...lib.history.slice(0, 30).map(h => h.track)], r)
-    .filter(t => t.source === 'yt' && eligible(t)).map(t => [artistKey(t), t])).values()],anchors=anchorPool.slice(0,3);
+  const profile=tasteProfile(),scored=profile.artists;
+  const top=scored.slice(0,12).map(a=>({a,rank:-Math.log(Math.max(.000001,r()))/Math.max(.1,a.score)})).sort((a,b)=>a.rank-b.rank).slice(0,3).map(row=>row.a);
+  const anchorPool=tasteAnchors(profile,r).filter(t=>t.source==='yt'),anchors=anchorPool.slice(0,3);
   const [radios, pages, mood, popular] = await Promise.all([
     Promise.all(anchors.map(t => waveResource(s => lull.upNext(t.id, s), [] as Track[], signal))),
     Promise.all(top.map(a => waveResource(s => a.source === 'audius' ? Promise.all([topOf(a,s), similarOf(a,s)]).then(([own,similar])=>({top:own,similar})) : lull.artist(a.id,s), null, signal))),

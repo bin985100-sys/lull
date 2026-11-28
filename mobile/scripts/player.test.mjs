@@ -71,7 +71,7 @@ globalThis.fetch = async (url) => { const id = String(url).replace('yt:', ''); a
 
 async function freshApp() {
   const out = path.join(tmp, `p-${Math.random().toString(36).slice(2)}.mjs`);
-  await esbuild.build({ stdin: { contents: `export * from '@/player/player';export * from '@/player/volume';`, resolveDir: mobile, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: out, plugins: [plugin], logLevel: 'silent' });
+  await esbuild.build({ stdin: { contents: `export * from '@/player/player';export * from '@/player/volume';export {useTaste} from '@/store/taste';`, resolveDir: mobile, loader: 'ts' }, bundle: true, format: 'esm', platform: 'node', outfile: out, plugins: [plugin], logLevel: 'silent' });
   return import(pathToFileURL(out).href);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -403,6 +403,13 @@ await test('громкость до запуска, отключение зву�
 await test('таймер сна плавно снижает пользовательскую громкость и не перезаписывает её',async()=>{
  const m=await freshApp();await m.player.play(LIST,'s0');m.setVolume(.4);m.setSleep(.05);await sleep(320);const p=globalThis.__pl;
  if(!(p.volume>0&&p.volume<.4))throw Error('Нет затухания');m.setVolume(.8);if(!(p.volume>0&&p.volume<.8))throw Error('Смена громкости обошла затухание');m.setSleep(null);if(p.volume!==.8)throw Error('Таймер вернул устаревшую громкость');m.player.stop();
+});
+await test('перемотка вперёд не превращается в полноценное прослушивание',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0');await settle(300);const p=globalThis.__pl;p.time=45;p.deliverStatus({playing:true,isLoaded:true,isBuffering:false,currentTime:45,duration:200,currentIndex:p.currentIndex,trackCount:p.trackCount,didJustFinish:false});await settle(700);
+ const stats=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(stats.some(x=>x.plays>0))throw Error('Seek was learned as an enjoyed full play');m.player.stop();
+});
+await test('быстрое пролистывание не портит вкус, реальный ранний пропуск учитывается',async()=>{
+ const m=await freshApp();await m.player.play(LIST,'s0');await settle(300);m.player.next();await settle(5500);const before=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(before.some(x=>x.track.id==='s0'&&x.skips))throw Error('Quick browsing was counted as dislike');m.player.next();await settle(300);const after=Object.values(m.useTaste.getState().months).flatMap(x=>Object.values(x.tracks));if(!after.some(x=>x.track.id==='s1'&&x.skips===1&&x.skipTimes.length===1))throw Error('Audible early skip was not recorded');m.player.stop();
 });
 console.log(`\n${pass} прошло, ${fail} упало`);
 process.exit(fail ? 1 : 0);

@@ -178,7 +178,7 @@ async function init() {
 const source = (t: Track) => ({ uri: downloaded(t) || (t.source === 'yt' ? localAudio(t.id) || streamUrlYt(t.id) : streamUrl(t.id)), name: t.title, metadata:{title:t.title,artist:t.artist,artworkUrl:t.artwork||t.artworkLarge} });
 
 /* ---------- учёт прослушивания: время, засчитанные прослушивания, пропуски ---------- */
-let lastTs = 0, buf = 0, bufTrack: Track | undefined, counted = false;
+let lastTs = 0, lastMediaTime=0, heard=0, buf = 0, bufTrack: Track | undefined, counted = false;
 function flush() {
   if (bufTrack && buf >= 1) useTaste.getState().addListen(bufTrack, Math.round(buf));
   buf = 0;
@@ -186,19 +186,25 @@ function flush() {
 function meter(playing: boolean, time: number) {
   const now = Date.now();
   const t = currentTrack();
-  if (t !== bufTrack) { flush(); bufTrack = t; counted = false; }
+  if (t !== bufTrack) { flush(); bufTrack = t; counted = false; heard=0; lastTs=0; lastMediaTime=time; }
   if (playing && lastTs && t) {
-    buf += Math.min(1.5, (now - lastTs) / 1000);
-    if (!counted && (time >= 30 || (t.duration && time >= t.duration * 0.5))) { counted = true; useTaste.getState().addPlay(t); }
+    const advance=time-lastMediaTime;
+    // Media progress tolerates event-delivery jitter. A large instantaneous
+    // seek is not listening, and a stalled clock contributes nothing.
+    const elapsed=advance>0&&advance<=(now-lastTs)/1000+.75?Math.min(5,advance):0;
+    buf+=elapsed;heard+=elapsed;
+    if (!counted && heard>=Math.min(30,t.duration>0?t.duration*.5:30)) { counted = true; useTaste.getState().addPlay(t); }
     if (buf >= 10) flush();
   }
   lastTs = playing ? now : 0;
+  lastMediaTime=time;
 }
 /* Переключил сам в первые 30 секунд — считаем пропуском */
 function noteSkip() {
   const t = currentTrack();
-  const time = useProgress.getState().time;
-  if (t && time < 30 && (t.duration || 0) > 60) useTaste.getState().addSkip(t);
+  const state=usePlayer.getState();
+  // Failed/buffering starts, seeking and rapid carousel browsing are not dislike.
+  if (t===bufTrack && t && !state.error && !state.buffering && heard>=5 && heard<30 && !counted && (t.duration||0)>60) useTaste.getState().addSkip(t);
 }
 
 function onTrackStart() {

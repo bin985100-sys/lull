@@ -11,6 +11,7 @@ export type SelectionPolicy = {
   knownArtists: Set<string>; liked: Set<string>; hiddenTracks: Set<string>; hiddenArtists: Set<string>;
   skipped: Set<string>; lastPlayed: Map<string, number>; exclude: Set<string>; noRepeatHours: number;
   useSkips: boolean; now: number; random: () => number; allowRecent?: boolean;
+  artistAffinity?: Map<string,number>;
 };
 const shares = [.95, .75, .5, .25, .05];
 const weights: Record<WaveMode, Record<RecoSource, number>> = {
@@ -34,7 +35,7 @@ export function selectRecommendations(candidates: Candidate[], policy: Selection
     if (policy.useSkips && policy.skipped.has(key)) continue;
     if (!policy.allowRecent && policy.noRepeatHours && policy.now - (policy.lastPlayed.get(key) || 0) < policy.noRepeatHours * 3600e3) continue;
     const known = policy.knownArtists.has(artistId) || policy.liked.has(key);
-    const score = weights[policy.mode][item.source] + Math.min(2, Math.max(0, item.affinity || 0)) + (policy.liked.has(key) ? .7 : 0) + policy.random() * .8;
+    const score = weights[policy.mode][item.source] + Math.min(2, Math.max(0, item.affinity || 0)) + (policy.artistAffinity?.get(artistId)||0)*(policy.personal?2:.5) + (policy.liked.has(key) ? .7 : 0) + policy.random() * .8;
     if (!rows.has(key) || rows.get(key)!.score < score) rows.set(key, { track, known, score });
   }
   const pool = [...rows.values()], result: Track[] = [], counts = new Map<string, number>();
