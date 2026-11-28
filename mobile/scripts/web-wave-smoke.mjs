@@ -75,6 +75,9 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
   const miniBounds=await mini.boundingBox();await page.mouse.move(miniBounds.x+Math.min(70,miniBounds.width/2),miniBounds.y+miniBounds.height/2);await page.mouse.down();
   const menu=page.getByTestId('sheet-panel');await menu.waitFor({state:'attached'});await page.mouse.up();await page.waitForTimeout(650);
   const frames=await page.evaluate(()=>window.__sheetFrames);if(!frames.some(p=>p>.02&&p<.98)||!frames.some(p=>p>.99))throw Error('Track menu appeared without intermediate animation frames '+JSON.stringify(frames));
+  const menuPaint=await menu.evaluate(panel=>({background:getComputedStyle(panel).backgroundColor,lines:[panel,...panel.querySelectorAll('*')].filter(element=>element instanceof HTMLElement).filter(element=>{const style=getComputedStyle(element);return ['borderTopWidth','borderBottomWidth','borderLeftWidth','borderRightWidth'].some(key=>parseFloat(style[key])>0);}).map(element=>element.getAttribute('aria-label')||element.tagName)}));
+  if(menuPaint.background!=='rgb(0, 0, 0)'||menuPaint.lines.length)throw Error('Popup must stay black without frames or row dividers '+JSON.stringify(menuPaint));
+  console.log('BLACK_TRACK_MENU_WITHOUT_OUTLINES_OR_DIVIDERS_OK');
   await page.getByRole('button',{name:'Закрыть панель',exact:true}).click({position:{x:3,y:3}});await menu.waitFor({state:'hidden'});
   if(await mini.getAttribute('aria-label')!==initialAudio)throw Error('Opening/closing the track menu changed audio');
   console.log('TRACK_MENU_ANIMATED_OPEN_CLOSE_WITHOUT_AUDIO_CHANGE_OK');
@@ -90,6 +93,8 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
   await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForURL('**/wave');await page.waitForTimeout(800);const covers=page.getByTestId('wave-cover-deck');await covers.scrollIntoViewIfNeeded();const rect=await covers.boundingBox();
   await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);await page.mouse.down();await page.waitForTimeout(650);
   await page.mouse.move(rect.x+rect.width/2-130,rect.y+rect.height/2,{steps:12});await page.waitForTimeout(250);
+  const depth=await covers.locator('[data-testid^="wave-cover-"]').evaluateAll(elements=>elements.filter(element=>/^wave-cover--?\d+$/.test(element.getAttribute('data-testid'))).map(element=>({slot:Number(element.getAttribute('data-testid').slice(11)),z:Number(getComputedStyle(element).zIndex),opacity:Number(getComputedStyle(element).opacity)})));
+  if(!depth.every(row=>row.opacity>.98&&Number.isFinite(row.z))||!depth.some(row=>row.z>150)||!depth.filter(row=>row.z>150).every(row=>row.opacity>.999))throw Error('Foreground faces must stay opaque and follow live depth '+JSON.stringify(depth));
   const picked=await covers.getAttribute('aria-valuetext');await page.mouse.up();
   await page.waitForFunction(label=>document.querySelector('[aria-label^="Открыть плеер:"]')?.getAttribute('aria-label')?.startsWith('Открыть плеер: '+label.split(',')[0]+'.'),picked,{timeout:15000});
   if(picked.startsWith('Песня 3,'))throw Error('Hold/drag did not advance its preview');
@@ -103,6 +108,10 @@ try{for(const width of (pwa?[402]:[412,840,1440])){
    const beforeMood=await mini.getAttribute('aria-label');await page.getByRole('button',{name:'Спокойнее',exact:true}).click();await page.waitForTimeout(1800);
    if(await page.evaluate(()=>JSON.parse(localStorage.getItem('lull.taste.v1')).state.reco.waveMode)!=='calm')throw Error('Mood wheel did not commit');
    if(await mini.getAttribute('aria-label')!==beforeMood)throw Error('Mood change interrupted current audio');
+   const moodWheel=page.getByTestId('wave-mood-wheel');await moodWheel.scrollIntoViewIfNeeded();const wheelBounds=await moodWheel.boundingBox();await page.mouse.move(wheelBounds.x+wheelBounds.width/2,wheelBounds.y+wheelBounds.height/2);await page.mouse.wheel(0,80);
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('lull.taste.v1')).state.reco.waveMode==='energy',{},{timeout:5000});
+   if(await mini.getAttribute('aria-label')!==beforeMood)throw Error('Wheel scrolling interrupted the sounding track');
+   console.log('MOOD_WHEEL_SCROLL_SETTLES_WITHOUT_AUDIO_CHANGE_OK');
    for(const text of ['Музыка не заканчивается','25 треков','Живой фон','Применить к текущему треку'])if(await page.getByText(text,{exact:true}).count())throw Error('Removed wave control remains: '+text);
    console.log('PERSONAL_WAVE_RESET_AND_MOOD_WITHOUT_AUDIO_INTERRUPT_OK');
   }

@@ -77,9 +77,8 @@ export function likeWithUndo(t: Track) {
 }
 
 function Item({ icon, label, onPress }: { icon: any; label: string; onPress: () => void }) {
-  const {colors:C}=useTheme();
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 46,borderBottomWidth:.5,borderColor:C.line }}>
+    <Pressable onPress={onPress} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 }}>
       <Icon name={icon} size={23} /><T style={{ fontSize: 14.5, flex: 1, paddingVertical: 10 }}>{label}</T>
     </Pressable>
   );

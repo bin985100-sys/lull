@@ -10,7 +10,7 @@ import { DOCK, EASE, F } from '@/theme/tokens';
 import { Icon, type IconName } from './Icon';
 import { Btn, T } from './kit';
 import { usePlayer } from '@/player/player';
-import { Surface } from './Surface';
+import { BorderlessSurfaces, Surface } from './Surface';
 import { Image } from 'expo-image';
 
 type Toast = { id: number; icon?: IconName; text: string; action?: { label: string; fn: () => void };previews?:string[] };
@@ -77,32 +77,31 @@ export function Overlays() {
   return (
     <>
       {presented ? (
-        <View collapsable={false} style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+        <BorderlessSurfaces><View collapsable={false} style={StyleSheet.absoluteFill} accessibilityViewIsModal>
           <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: shownAnchor ? 'rgba(0,0,0,.14)' : 'rgba(0,0,0,0.35)' },sheetShade]}>
             <Pressable style={StyleSheet.absoluteFill} onPress={closeSheet} accessibilityRole="button" accessibilityLabel="Закрыть панель" />
           </Animated.View>
           <Animated.View testID="sheet-panel" pointerEvents={sheet?'auto':'none'} collapsable={false} style={[st.sheet, { bottom: 8 + ins.bottom * 0.4 },anchored,sheetMotion]}>
-            <Surface pointerEvents="none" radius={34} style={StyleSheet.absoluteFill}/>
+            <Surface pointerEvents="none" borderless radius={34} style={StyleSheet.absoluteFill}/>
             {presented.backdrop?.()}
-            {!shownAnchor&&<View style={st.grab} />}
             <ScrollView key={presented.id} onContentSizeChange={(_w,h)=>setContentHeight(h)} style={{flexGrow:0,flexShrink:1}} contentContainerStyle={{paddingBottom:8}} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">{presented.sheet()}</ScrollView>
           </Animated.View>
-        </View>
+        </View></BorderlessSurfaces>
       ) : null}
       {dialog ? (
-        <Animated.View entering={reduced?undefined:FadeIn.duration(420)} exiting={reduced?undefined:FadeOut.duration(400)} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]} accessibilityViewIsModal>
+        <BorderlessSurfaces><Animated.View entering={reduced?undefined:FadeIn.duration(420)} exiting={reduced?undefined:FadeOut.duration(400)} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]} accessibilityViewIsModal>
           <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }]} />
           <View style={[st.dlg,dialog.borderless?{borderWidth:0,backgroundColor:C.bg}:null]} accessibilityRole="alert">
-            {!dialog.borderless?<Surface pointerEvents="none" radius={32} style={StyleSheet.absoluteFill}/>:null}
+            {!dialog.borderless?<Surface pointerEvents="none" borderless radius={32} style={StyleSheet.absoluteFill}/>:null}
             {dialog.icon ? <Icon name={dialog.icon} size={44} /> : null}
             <T v="h2" style={{ fontSize: 24, textAlign: 'center' }}>{dialog.title}</T>
             {dialog.text ? <T v="body" style={{ textAlign: 'center', fontSize: 15 }}>{dialog.text}</T> : null}
             <View style={{ alignSelf: 'stretch', gap: 10, marginTop: 10 }}>
-              <Btn borderless={dialog.borderless} label={dialog.safe} small onPress={() => useOverlay.setState({ dialog: null })} style={{ justifyContent: 'center' }} />
-              <Btn borderless={dialog.borderless} label={dialog.danger} small kind="flat" onPress={() => { const f = dialog.onDanger; useOverlay.setState({ dialog: null }); f(); }} style={{ justifyContent: 'center' }} />
+              <Btn borderless label={dialog.safe} small onPress={() => useOverlay.setState({ dialog: null })} style={{ justifyContent: 'center' }} />
+              <Btn borderless label={dialog.danger} small kind="flat" onPress={() => { const f = dialog.onDanger; useOverlay.setState({ dialog: null }); f(); }} style={{ justifyContent: 'center' }} />
             </View>
           </View>
-        </Animated.View>
+        </Animated.View></BorderlessSurfaces>
       ) : null}
       {t ? (
         <Animated.View key={t.id} entering={reduced ? undefined : FadeIn.duration(220)} exiting={reduced ? undefined : FadeOut.duration(420)}
@@ -122,10 +121,9 @@ export function Overlays() {
 }
 
 const st = themeValues((C) => (StyleSheet.create({
-  sheet: { position: 'absolute', left: 8, right: 8, borderRadius: 34, overflow: 'hidden', paddingHorizontal: 22, paddingTop: 10, paddingBottom: 22, maxHeight: '84%', borderWidth: StyleSheet.hairlineWidth, borderColor: C.glassLine },
-  grab: { width: 44, height: 5, borderRadius: 3, backgroundColor: C.sky, opacity:.6, alignSelf: 'center', marginBottom: 14 },
-  dlg: { width: '86%', maxWidth: 340, borderRadius: 32, overflow:'hidden',padding: 24, paddingBottom: 20, gap: 8, alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: C.glassLine },
-  toast: { position: 'absolute', left: 16, right: 16, minHeight: 56, borderRadius: 22, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 18, paddingRight: 8, paddingVertical: 8, backgroundColor: C.s1, borderWidth: StyleSheet.hairlineWidth, borderColor: C.glassLine },
+  sheet: { position: 'absolute', left: 8, right: 8, borderRadius: 34, overflow: 'hidden', paddingHorizontal: 22, paddingTop: 18, paddingBottom: 22, maxHeight: '84%', borderWidth: 0, backgroundColor:C.s1 },
+  dlg: { width: '86%', maxWidth: 340, borderRadius: 32, overflow:'hidden',padding: 24, paddingBottom: 20, gap: 8, alignItems: 'center', borderWidth: 0, backgroundColor:C.s1 },
+  toast: { position: 'absolute', left: 16, right: 16, minHeight: 56, borderRadius: 22, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 18, paddingRight: 8, paddingVertical: 8, backgroundColor: C.s1, borderWidth: 0 },
   tAct: { height: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: C.s4, justifyContent: 'center' },
 })));
 

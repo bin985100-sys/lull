@@ -11,7 +11,8 @@ import { deckPose, nearestSlot, visibleSlots, wrapIndex } from '@/ui/deck-math';
 
 type PickKind='pick'|'tap';
 type Props={tracks:Track[];activeIndex:number;compact?:boolean;enabled?:boolean;contextKey?:string;onSelect:(track:Track,kind:PickKind)=>boolean|void;onPreview:(track:Track)=>void;onCancel?:()=>void};
-const spring={damping:22,stiffness:145,mass:1};
+const spring={duration:520,dampingRatio:1.08,overshootClamping:true};
+const releaseDuration=860;
 const trackKey=(track?:Track)=>track?track.source+':'+track.id:'';
 export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,contextKey='',onSelect,onPreview,onCancel}:Props){
  const reduced=useReducedMotion(),[width,setWidth]=useState(400),[cursor,setCursor]=useState({value:activeIndex,data:tracks,active:trackKey(tracks[activeIndex])}),[expanded,setExpanded]=useState(false),[keyboardFocus,setKeyboardFocus]=useState(false),[frozen,setFrozen]=useState<Track[]|null>(null);
@@ -28,8 +29,9 @@ export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,con
   // Releasing a gesture is not an acknowledgement from the audio player.
   // Do not pull the preview back while recommendations/stream are still loading.
   if(!changed&&!indexChanged)return;
+  const first=!signature.current,replaced=changed&&!!syncedActive.current&&!tracks.some(t=>trackKey(t)===syncedActive.current);
   signature.current=key;syncedActive.current=activeKey;
-  const target=nearestSlot(activeIndex,position.get(),tracks.length);position.set(changed||reduced?target:withSpring(target,spring));
+  const target=nearestSlot(activeIndex,position.get(),tracks.length);position.set(first||replaced||reduced?target:withSpring(target,spring));
  },[activeIndex,tracks,frozen,position,reduced,touching]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;held.current=null;if(release.current)clearTimeout(release.current);};},[]);
  const freeze=useCallback(()=>{if(!mounted.current||!input.current.enabled)return;setKeyboardFocus(false);if(release.current)clearTimeout(release.current);held.current={data:input.current.data,contextKey:input.current.contextKey};setFrozen(held.current.data);},[]);
@@ -38,20 +40,20 @@ export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,con
   if(!mounted.current||!state.enabled||!snapshot||snapshot.contextKey!==state.contextKey)return;
   const track=snapshot.data[wrapIndex(value,snapshot.data.length)];
   if(choose&&track){haptic();if(state.onSelect(track,kind)!==false)state.onPreview(track);else state.onCancel?.();}else state.onCancel?.();
-  if(release.current)clearTimeout(release.current);release.current=setTimeout(()=>{held.current=null;setExpanded(false);setFrozen(null);release.current=null;},reduced?0:620);
+  if(release.current)clearTimeout(release.current);release.current=setTimeout(()=>{held.current=null;setExpanded(false);setFrozen(null);release.current=null;},reduced?0:releaseDuration);
  },[reduced]);
  const preview=useCallback((value:number,interacting:boolean)=>{if(!mounted.current||!input.current.enabled)return;const snapshot=held.current,rows=interacting&&snapshot?snapshot.data:input.current.data;setCursor({value,data:rows,active:input.current.activeKey});const track=rows[wrapIndex(value,rows.length)];if(interacting&&snapshot&&snapshot.contextKey===input.current.contextKey&&track)input.current.onPreview(track);},[]);
  useAnimatedReaction(()=>Math.round(position.get()),(next,previous)=>{if(next!==previous)scheduleOnRN(preview,next,touching.get()||overview.get());});
- const complete=(choose:boolean,kind:PickKind='pick',target=Math.round(position.get()))=>{'worklet';if(done.get())return;done.set(true);touching.set(false);position.set(reduced?target:withSpring(target,spring));overview.set(false);circle.set(reduced?0:withTiming(0,{duration:600,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(finish,target,choose,kind);};
+ const complete=(choose:boolean,kind:PickKind='pick',target=Math.round(position.get()))=>{'worklet';if(done.get())return;done.set(true);touching.set(false);position.set(reduced?target:withSpring(target,spring));overview.set(false);circle.set(reduced?0:withTiming(0,{duration:740,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(finish,target,choose,kind);};
  const pan=usePanGesture({enabled,activeOffsetX:[-8,8],failOffsetY:[-14,14],maxPointers:1,enableTrackpadTwoFingerGesture:Platform.OS!=='web',
   onBegin:e=>{'worklet';const inside=e.x>=0&&e.x<=width&&e.y>=0&&e.y<=height;beganInside.set(inside);if(!inside){done.set(true);return;}cancelAnimation(position);cancelAnimation(circle);origin.set(position.get());moving.set(false);done.set(false);touching.set(true);scheduleOnRN(freeze);},
   onActivate:()=>{'worklet';if(beganInside.get())moving.set(true);},
-  onUpdate:e=>{'worklet';if(beganInside.get())position.set(origin.get()-e.translationX/(overview.get()?Math.max(42,size*.25):size*.69));},
-  onDeactivate:e=>{'worklet';if(beganInside.get()&&!overview.get())complete(!e.canceled);},
+  onUpdate:e=>{'worklet';if(beganInside.get())position.set(origin.get()-e.translationX/(overview.get()?Math.max(42,size*.25):size*.90));},
+  onDeactivate:e=>{'worklet';if(beganInside.get()&&!overview.get()){const velocity=e.velocityX??0,projection=Math.abs(velocity)>450?Math.max(-.35,Math.min(.35,-velocity/(size*.90)*.12)):0;complete(!e.canceled,'pick',Math.round(position.get()+projection));}},
   onFinalize:()=>{'worklet';if(!moving.get()&&!overview.get()&&!done.get()){touching.set(false);scheduleOnRN(finish,Math.round(position.get()),false,'pick');}}
  });
  const hold=useLongPressGesture({enabled,minDuration:440,maxDistance:10000,shouldCancelWhenOutside:false,
-  onActivate:()=>{'worklet';if(!beganInside.get()||moving.get())return;overview.set(true);circle.set(reduced?1:withTiming(1,{duration:620,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(reveal);},
+  onActivate:()=>{'worklet';if(!beganInside.get()||moving.get())return;overview.set(true);circle.set(reduced?1:withTiming(1,{duration:760,easing:Easing.bezier(.22,.8,.2,1)}));scheduleOnRN(reveal);},
   onDeactivate:e=>{'worklet';if(overview.get())complete(!e.canceled);}
  });
  const tap=useTapGesture({enabled,maxDuration:300,maxDeltaX:8,maxDeltaY:8,onDeactivate:e=>{'worklet';if(!beganInside.get()||e.canceled||done.get()||e.x<0||e.x>width||e.y<0||e.y>height)return;const target=Math.round(position.get())+Math.round((e.x-width/2)/(size*.69));complete(true,'tap',target);}});
@@ -64,14 +66,15 @@ export function WaveCoverDeck({tracks,activeIndex,compact=false,enabled=true,con
     accessibilityActions={[{name:'increment'},{name:'decrement'},{name:'activate'}]} onAccessibilityAction={e=>choose(e.nativeEvent.actionName==='increment'?1:e.nativeEvent.actionName==='decrement'?-1:0)}
     {...(Platform.OS==='web'?{tabIndex:0,onFocus:(event:unknown)=>{const target=(event as {currentTarget?:{matches?:(selector:string)=>boolean}}).currentTarget;setKeyboardFocus(!!target?.matches?.(':focus-visible'));},onBlur:()=>setKeyboardFocus(false),onKeyDown:(event:unknown)=>{const e=event as {key?:string;nativeEvent?:{key?:string};preventDefault():void},key=e.key??e.nativeEvent?.key;if(['ArrowLeft','ArrowRight','Enter',' '].includes(key??'')){e.preventDefault();setKeyboardFocus(true);choose(key==='ArrowLeft'?-1:key==='ArrowRight'?1:0);}}}:{})}
     onLayout={e=>setWidth(e.nativeEvent.layout.width)} style={{width:'100%',height,overflow:'hidden',...(Platform.OS==='web'?{outlineWidth:0}:{})}}>
-    {(expanded?visibleSlots(slot,data.length,true).filter(virtual=>Math.abs(virtual-Math.round(slot))<=4):data.length===1?[slot]:Array.from({length:5},(_,i)=>Math.round(slot)-2+i)).map(virtual=>{const track=data[wrapIndex(virtual,data.length)];return <DeckCover key={virtual} track={track} slot={virtual} position={position} circle={circle} count={total} width={width} size={size} height={height} order={100-Math.abs(virtual-slot)*14} focused={keyboardFocus&&virtual===slot}/>;})}
+    {visibleSlots(slot,data.length,expanded).map(virtual=>{const track=data[wrapIndex(virtual,data.length)];return <DeckCover key={data.length<=3?trackKey(track):virtual} track={track} slot={virtual} position={position} circle={circle} count={total} width={width} size={size} height={height} focused={keyboardFocus&&virtual===slot}/>;})}
    </View>
   </GestureDetector>
   <View style={{height:52,justifyContent:'center',paddingHorizontal:30,width:'100%',alignItems:'center'}}><T numberOfLines={1} style={{fontFamily:F.bold,fontSize:compact?16:19,color:'#fff',letterSpacing:-.5}}>{selected.title}</T><T numberOfLines={1} style={{fontSize:12,color:'rgba(255,255,255,.7)',marginTop:4}}>{selected.artist}</T></View>
  </View>;
 }
-const DeckCover=memo(function DeckCover({track,slot,position,circle,count,width,size,height,order,focused}:{track:Track;slot:number;position:SharedValue<number>;circle:SharedValue<number>;count:SharedValue<number>;width:number;size:number;height:number;order:number;focused:boolean}){
- const style=useAnimatedStyle(()=>{const p=deckPose(slot-position.get(),circle.get(),count.get(),width,size);return {opacity:p.opacity,transform:[{perspective:900},{translateX:p.x},{translateY:p.y},{rotateY:`${p.angleY}deg`},{rotateZ:`${p.angleZ}deg`},{scale:p.scale}]};});
- return <Animated.View testID={'wave-cover-'+slot} accessibilityLabel={track.title+', '+track.artist} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{position:'absolute',zIndex:order,left:(width-size)/2,top:(height-size)/2,width:size,height:size,borderRadius:28,overflow:'hidden',backgroundColor:'#000',borderWidth:focused?2:.7,borderColor:focused?'#fff':'rgba(255,255,255,.23)'},style]}><Cover uri={track.artworkLarge||track.artwork} fallbackUri={track.artwork} trackId={track.source==='yt'?track.id:undefined} label={track.title} size="100%" radius={28}/><LinearGradient colors={['rgba(255,255,255,.13)','transparent','rgba(0,0,0,.1)']} style={StyleSheet.absoluteFill}/></Animated.View>;
+const DeckCover=memo(function DeckCover({track,slot,position,circle,count,width,size,height,focused}:{track:Track;slot:number;position:SharedValue<number>;circle:SharedValue<number>;count:SharedValue<number>;width:number;size:number;height:number;focused:boolean}){
+ const style=useAnimatedStyle(()=>{const p=deckPose(slot-position.get(),circle.get(),count.get(),width,size);return {opacity:p.opacity,zIndex:p.z,transform:[{perspective:1000},{translateX:p.x},{translateY:p.y},{rotateY:`${p.angleY}deg`},{rotateZ:`${p.angleZ}deg`},{scale:p.scale}]};});
+ const shade=useAnimatedStyle(()=>({opacity:deckPose(slot-position.get(),circle.get(),count.get(),width,size).shade}));
+ return <Animated.View testID={'wave-cover-'+slot} accessibilityLabel={track.title+', '+track.artist} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{position:'absolute',left:(width-size)/2,top:(height-size)/2,width:size,height:size,borderRadius:28,overflow:'hidden',backgroundColor:'#000',borderWidth:focused?2:0,borderColor:'#fff'},style]}><Cover uri={track.artworkLarge||track.artwork} fallbackUri={track.artwork} trackId={track.source==='yt'?track.id:undefined} label={track.title} size="100%" radius={28}/><Animated.View style={[StyleSheet.absoluteFill,{backgroundColor:'#000'},shade]}/><LinearGradient colors={['rgba(255,255,255,.09)','transparent','rgba(0,0,0,.06)']} style={StyleSheet.absoluteFill}/></Animated.View>;
 });
 
