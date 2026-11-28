@@ -6,7 +6,7 @@ import { DarkTheme, DefaultTheme, router, ThemeProvider, usePathname } from 'exp
 import { Stack } from 'expo-router/stack';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Appearance, PanResponder, Platform, useWindowDimensions, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -24,6 +24,7 @@ import { SurfaceScene } from '@/ui/Surface';
 import { routeScreenLayout } from '@/ui/RouteMotion';
 import { softBack } from '@/nav';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { StartupFlight } from '@/ui/StartupFlight';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 const subscribeAppearance=(notify:()=>void)=>useAppearance.persist.onFinishHydration(()=>notify());
@@ -41,6 +42,7 @@ function EdgeBack() {
 }
 
 export default function Root() {
+  const [starting,setStarting]=useState(true),finishStartup=useCallback(()=>setStarting(false),[]);
   const palette=useTheme();
   const expanded=usePlayer(s=>s.expanded),reduced=useReducedMotion(),native=Platform.OS!=='web';
  const {colors:C}=palette;
@@ -94,6 +96,7 @@ export default function Root() {
           <DesktopRail />
           {Platform.OS === 'web' ? <EdgeBack /> : null}
           </SurfaceScene>
+          {starting?<StartupFlight onComplete={finishStartup}/>:null}
         </View>
       </ThemeProvider>
     </SafeAreaProvider></GestureHandlerRootView>
