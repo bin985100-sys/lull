@@ -32,7 +32,7 @@ try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_
   let data=[];if(u.pathname.includes('/upnext/')){const id=u.pathname.split('/').pop();seeds.push(id);await new Promise(resolve=>setTimeout(resolve,600));data=[...[...raw,...radio].filter(t=>t.id===id),...radio.filter(t=>t.id!==id)];}else if(u.pathname.endsWith('/charts')||u.pathname.endsWith('/home'))data=sections;else if(u.pathname.includes('/artist/'))data={id:'artist0',name:'Артист 0',topTracks:radio,sections:[]};return route.fulfill({status:200,contentType:'application/json',headers,body:JSON.stringify(data)});
  });
  try{
-  await page.goto(base+'/my/qa');await page.getByRole('button',{name:'Песня 3, Артист 0',exact:true}).click();const mini=page.getByRole('button',{name:/Открыть плеер:/});await mini.waitFor();
+  await page.goto(base+'/my/qa');await page.getByTestId('startup-flight').waitFor({state:'hidden',timeout:10000});await page.getByRole('button',{name:'Песня 3, Артист 0',exact:true}).click();const mini=page.getByRole('button',{name:/Открыть плеер:/});await mini.waitFor();
   await page.waitForFunction(()=>window.__audios.some(a=>!a.paused&&a.currentTime>.2));
   await page.getByRole('tab',{name:'Волна',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="wave-cover-deck"]')?.getAttribute('aria-valuetext')?.startsWith('Песня 3,'));
   // The album, including its existing next/previous order, is the only deck
@@ -53,6 +53,7 @@ try{for(const width of (pwa?[402]:process.env.LULL_TEST_WIDTHS?process.env.LULL_
    if(await mini.getAttribute('aria-label')!==initialAudio)throw Error('Tab navigation changed the sounding song: '+name);
   }
   console.log('ALL_TABS_PRESERVE_SOUNDING_TRACK_OK');
+  if(await page.getByTestId('startup-flight').count())throw Error('Startup flight replayed during tab navigation');
   const ambientCoverage=await page.evaluate(async()=>{
    const animations=document.getAnimations().filter(animation=>{const target=animation.effect?.target;return target instanceof HTMLElement&&target.querySelector('img')&&getComputedStyle(target).animationName!=='none';});
    let checked=0,mini=false;
